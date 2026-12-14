@@ -1,0 +1,122 @@
+{
+  "version": "1.0",
+  "strategy": "benchmark_index_first",
+  "history_window_years": 10,
+  "markets": {
+    "PT": {
+      "index": "PSI",
+      "currency": "EUR",
+      "enabled": true,
+      "tickers": [
+        {"ticker": "ALTRI", "name": "Altri SGPS", "ipo_year": 2005},
+        {"ticker": "BCP", "name": "Banco Comercial Portugues", "ipo_year": 1995},
+        {"ticker": "COR", "name": "Corticeira Amorim", "ipo_year": 1988},
+        {"ticker": "CTT", "name": "CTT Correios de Portugal", "ipo_year": 2013},
+        {"ticker": "EDP", "name": "EDP - Energias de Portugal", "ipo_year": 1997},
+        {"ticker": "EDPR", "name": "EDP Renovaveis", "ipo_year": 2008},
+        {"ticker": "GALP", "name": "Galp Energia", "ipo_year": 2006},
+        {"ticker": "IBS", "name": "Ibersol", "ipo_year": 1997},
+        {"ticker": "JMT", "name": "Jeronimo Martins", "ipo_year": 1989},
+        {"ticker": "MOTA", "name": "Mota-Engil", "ipo_year": 1987},
+        {"ticker": "NOS", "name": "NOS SGPS", "ipo_year": 2000},
+        {"ticker": "NVGR", "name": "The Navigator Company", "ipo_year": 1995},
+        {"ticker": "REN", "name": "REN - Redes Energeticas Nacionais", "ipo_year": 2007},
+        {"ticker": "SEM", "name": "Semapa", "ipo_year": 1995},
+        {"ticker": "SONAE", "name": "Sonae SGPS", "ipo_year": 1987},
+        {"ticker": "TDSA", "name": "Teixeira Duarte", "ipo_year": 1998}
+      ]
+    },
+    "BE": {
+      "index": "BEL 20",
+      "currency": "EUR",
+      "enabled": true,
+      "tickers": [
+        {"ticker": "ABI", "name": "Anheuser-Busch InBev", "ipo_year": 2000},
+        {"ticker": "ACKB", "name": "Ackermans & van Haaren", "ipo_year": 1984},
+        {"ticker": "AED", "name": "Aedifica", "ipo_year": 2006},
+        {"ticker": "AGS", "name": "Ageas", "ipo_year": 1990},
+        {"ticker": "APAM", "name": "Aperam", "ipo_year": 2011},
+        {"ticker": "ARGX", "name": "argenx", "ipo_year": 2014},
+        {"ticker": "AZE", "name": "Azelis Group", "ipo_year": 2021},
+        {"ticker": "DIE", "name": "D'Ieteren Group", "ipo_year": 1990},
+        {"ticker": "ELI", "name": "Elia Group", "ipo_year": 2005},
+        {"ticker": "GBLB", "name": "Groupe Bruxelles Lambert", "ipo_year": 1985},
+        {"ticker": "KBC", "name": "KBC Group", "ipo_year": 1998},
+        {"ticker": "LOTB", "name": "Lotus Bakeries", "ipo_year": 1988},
+        {"ticker": "MELE", "name": "Melexis", "ipo_year": 1997},
+        {"ticker": "MONT", "name": "Montea", "ipo_year": 2006},
+        {"ticker": "SOF", "name": "Sofina", "ipo_year": 1990},
+        {"ticker": "SOLB", "name": "Solvay", "ipo_year": 1967},
+        {"ticker": "SYENS", "name": "Syensqo", "ipo_year": 2023},
+        {"ticker": "UCB", "name": "UCB", "ipo_year": 1990},
+        {"ticker": "UMI", "name": "Umicore", "ipo_year": 1989},
+        {"ticker": "WDP", "name": "Warehouses De Pauw", "ipo_year": 1999}
+      ]
+    },
+    "BG": {
+      "index": "SOFIX",
+      "currency": "EUR",
+      "enabled": true,
+      "tickers": [
+        {"ticker": "SFA", "name": "Sopharma AD", "ipo_year": 2001},
+        {"ticker": "SLYG", "name": "Shelly Group SE", "ipo_year": 2016},
+        {"ticker": "EUBG", "name": "Eurohold Bulgaria AD", "ipo_year": 2006},
+        {"ticker": "FIB", "name": "First Investment Bank AD", "ipo_year": 2007},
+        {"ticker": "CCB", "name": "Central Cooperative Bank AD", "ipo_year": 1998},
+        {"ticker": "SO", "name": "Sopharma Trading AD", "ipo_year": 2015},
+        {"ticker": "DUH", "name": "Doverie United Holding AD", "ipo_year": 1998},
+        {"ticker": "HVAR", "name": "Holding Varna AD", "ipo_year": 1998},
+        {"ticker": "CHIM", "name": "Chimimport AD", "ipo_year": 2006},
+        {"ticker": "ATER", "name": "Advance Terrafund REIT", "ipo_year": 2005},
+        {"ticker": "BSE", "name": "Bulgarian Stock Exchange AD", "ipo_year": 2011},
+        {"ticker": "BREF", "name": "Bulgarian Real Estate Fund REIT", "ipo_year": 2005},
+        {"ticker": "SIRM", "name": "Sirma Group Holding AD", "ipo_year": 2015},
+        {"ticker": "WISR", "name": "Wiser Technology AD", "ipo_year": 2017},
+        {"ticker": "EAC", "name": "Elana Agrocredit AD", "ipo_year": 2013}
+      ]
+    },
+    "HR": {
+      "index": "CROBEX",
+      "currency": "EUR",
+      "enabled": true,
+      "tickers": [
+        {"ticker": "ADRS2", "name": "Adris Grupa", "ipo_year": 2003},
+        {"ticker": "KOEI", "name": "Koncar Elektroindustrija", "ipo_year": 2003},
+        {"ticker": "KODT", "name": "Koncar D&ST", "ipo_year": 2003},
+        {"ticker": "HT", "name": "Hrvatski Telekom", "ipo_year": 2007},
+        {"ticker": "ZABA", "name": "Zagrebacka banka", "ipo_year": 2003},
+        {"ticker": "PODR", "name": "Podravka", "ipo_year": 1998},
+        {"ticker": "ATGR", "name": "Atlantic Grupa", "ipo_year": 2007},
+        {"ticker": "RIVP", "name": "Valamar Riviera", "ipo_year": 2014},
+        {"ticker": "ERNT", "name": "Ericsson Nikola Tesla", "ipo_year": 2003},
+        {"ticker": "BSQR", "name": "BOSQAR", "ipo_year": 2019},
+        {"ticker": "DLKV", "name": "Dalekovod", "ipo_year": 2003},
+        {"ticker": "ARNT", "name": "Arena Hospitality Group", "ipo_year": 2003},
+        {"ticker": "ADPL", "name": "AD Plastik", "ipo_year": 2003}
+      ]
+    },
+    "RO": {
+      "index": "BET 20",
+      "currency": "RON",
+      "enabled": true,
+      "tickers": [
+        {"ticker": "TLV", "name": "Banca Transilvania", "ipo_year": 1997},
+        {"ticker": "SNP", "name": "OMV Petrom", "ipo_year": 2001},
+        {"ticker": "SNG", "name": "Romgaz", "ipo_year": 2013},
+        {"ticker": "H2O", "name": "Hidroelectrica", "ipo_year": 2023},
+        {"ticker": "EL", "name": "Electrica", "ipo_year": 2014},
+        {"ticker": "BRD", "name": "BRD Groupe Societe Generale", "ipo_year": 2001},
+        {"ticker": "TGN", "name": "Transgaz", "ipo_year": 2008},
+        {"ticker": "DIGI", "name": "Digi Communications", "ipo_year": 2017},
+        {"ticker": "M", "name": "MedLife", "ipo_year": 2016},
+        {"ticker": "SNN", "name": "Nuclearelectrica", "ipo_year": 2013},
+        {"ticker": "TEL", "name": "Transelectrica", "ipo_year": 2006},
+        {"ticker": "PE", "name": "Premier Energy", "ipo_year": 2024},
+        {"ticker": "FP", "name": "Fondul Proprietatea", "ipo_year": 2011},
+        {"ticker": "ONE", "name": "One United Properties", "ipo_year": 2021},
+        {"ticker": "AQ", "name": "Aquila Part Prod Com", "ipo_year": 2021},
+        {"ticker": "TTS", "name": "Transport Trade Services", "ipo_year": 2021}
+      ]
+    }
+  }
+}

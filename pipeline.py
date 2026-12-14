@@ -1,0 +1,380 @@
+"""Equity Atlas CLI orchestrator: concurrent GitHub Actions -> Validate -> Supabase ingestion + PDF backfill + tests."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date
+import json
+import os
+import re
+import tempfile
+import time
+import urllib.request
+import uuid
+from typing import Dict, List, Optional
+
+from config import PHASE1_MARKETS
+from downloaders import download_and_parse_candidate, fetch_filings_index, parse_filings_index_payload
+from esef_parser import parse_xbrl_json
+from pdf_extractor import extract_financials_from_pdf
+from ratio_engine import compute_screener_ratios, validate_accounting_identities
+from storage import export_company_json, generate_sitemap, init_db, upsert_company, upsert_periods, upsert_ratios
+from supabase_client import SupabaseClient
+from validator import evaluate_history_completeness, validate_eod_price, validate_filing_batch
+
+
+def _slug_ticker(company_name: str, lei: str) -> str:
+    tokens = re.findall(r"[A-Z0-9]+", company_name.upper())
+    core = "".join(t for t in tokens if t not in {"SA", "SE", "NV", "AD", "PLC", "AG", "SGPS"})
+    return (core[:8] or lei[:8])
+
+
+def _load_watchlist(path: str = "watchlist.json") -> Dict[str, dict]:
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f).get("markets", {})
+
+
+def _send_alert_webhook(message: str) -> None:
+    webhook_url = os.environ.get("ALERT_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        return
+    payload = json.dumps({"content": message, "text": message}).encode("utf-8")
+    req = urllib.request.Request(webhook_url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except Exception:
+        pass
+
+
+def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
+    ticker = _slug_ticker(cand.company_name, cand.lei)
+    periods = download_and_parse_candidate(cand, target_currency=market.currency)
+    if not periods:
+        raise ValueError("No IFRS facts extracted")
+
+    fin_rows = []
+    years_found: List[int] = []
+    prior_facts: Optional[Dict[str, float]] = None
+    gate_failures: List[str] = []
+
+    for p in sorted(periods, key=lambda x: x.end_date):
+        facts_m = {
+            k: (round(v, 2) if k == "eps" else round(v / 1_000_000.0, 2))
+            for k, v in p.facts.items()
+        }
+        gate = validate_filing_batch(
+            facts_m,
+            filing_currency=market.currency,
+            expected_currency=market.currency,
+            prior_facts=prior_facts,
+        )
+        if not gate.passed:
+            gate_failures.extend(gate.errors)
+        else:
+            prior_facts = facts_m
+            if p.end_date and len(p.end_date) >= 4:
+                years_found.append(int(p.end_date[:4]))
+            fin_rows.append({
+                "country_code": market.code,
+                "ticker": ticker,
+                "period_label": p.period_label,
+                "period_type": p.period_type,
+                "end_date": p.end_date,
+                "currency": market.currency,
+                "facts_json": facts_m,
+                "source_filing_id": cand.filing_id,
+            })
+
+    ipo_year = watchlist_map.get(ticker, {}).get("ipo_year")
+    completeness = evaluate_history_completeness(ipo_year=ipo_year, collected_fiscal_years=years_found)
+    return {
+        "ticker": ticker,
+        "cand": cand,
+        "fin_rows": fin_rows,
+        "gate_failures": gate_failures,
+        "completeness": completeness,
+    }
+
+
+def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: int = 6) -> Dict[str, int]:
+    t0 = time.monotonic()
+    market = PHASE1_MARKETS[country_code.upper()]
+    sb = SupabaseClient()
+    seen_ids = sb.get_ingested_filing_ids(market.code)
+    candidates = fetch_filings_index(market.filings_xbrl_country, page_size=max(limit * 2, 30))
+
+    wl_markets = _load_watchlist()
+    wl_tickers = {item["ticker"]: item for item in wl_markets.get(market.code, {}).get("tickers", [])}
+
+    pending = []
+    stats = {"checked": 0, "skipped": 0, "promoted": 0, "quarantined": 0, "incomplete_history": 0, "errors": 0}
+    for cand in candidates:
+        if len(pending) >= limit:
+            break
+        stats["checked"] += 1
+        if cand.filing_id in seen_ids:
+            stats["skipped"] += 1
+            continue
+        pending.append(cand)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {pool.submit(_process_candidate, cand, market, wl_tickers): cand for cand in pending}
+        for fut in as_completed(future_map):
+            cand = future_map[fut]
+            try:
+                res = fut.result()
+                if res["gate_failures"]:
+                    stats["quarantined"] += 1
+                    sb.upsert_rows("quarantine_queue", [{
+                        "country_code": market.code,
+                        "ticker": res["ticker"],
+                        "filing_id": cand.filing_id,
+                        "gate_name": "PHASE1_MATH_SCALE",
+                        "reasons": res["gate_failures"],
+                    }])
+                    sb.upsert_rows("filings_log", [{
+                        "filing_id": cand.filing_id,
+                        "country_code": market.code,
+                        "lei": cand.lei,
+                        "company_name": cand.company_name,
+                        "period_end": cand.period_end or "2025-12-31",
+                        "source_url": cand.json_url or cand.package_url or "",
+                        "status": "quarantined",
+                        "notes": "; ".join(res["gate_failures"])[:300],
+                    }], on_conflict="filing_id")
+                    continue
+
+                comp = res["completeness"]
+                if comp.status in {"INCOMPLETE_BACKFILL", "GAP_DETECTED"}:
+                    stats["incomplete_history"] += 1
+                    sb.upsert_rows("backfill_queue", [{
+                        "country_code": market.code,
+                        "ticker": res["ticker"],
+                        "missing_years": comp.missing_years or comp.gap_years,
+                        "status": "pending",
+                    }], on_conflict="country_code,ticker")
+
+                sb.upsert_rows("companies", [{
+                    "country_code": market.code,
+                    "ticker": res["ticker"],
+                    "lei": cand.lei,
+                    "name": cand.company_name,
+                    "currency": market.currency,
+                    "history_status": comp.status,
+                    "validation_status": "VERIFIED",
+                }], on_conflict="country_code,ticker")
+                sb.upsert_rows("financials", res["fin_rows"], on_conflict="country_code,ticker,period_label")
+                sb.upsert_rows("filings_log", [{
+                    "filing_id": cand.filing_id,
+                    "country_code": market.code,
+                    "lei": cand.lei,
+                    "company_name": cand.company_name,
+                    "period_end": cand.period_end or "2025-12-31",
+                    "source_url": cand.json_url or cand.package_url or "",
+                    "status": "ingested",
+                    "notes": comp.status,
+                }], on_conflict="filing_id")
+                stats["promoted"] += 1
+            except Exception as exc:
+                stats["errors"] += 1
+                sb.upsert_rows("filings_log", [{
+                    "filing_id": cand.filing_id,
+                    "country_code": market.code,
+                    "lei": cand.lei,
+                    "company_name": cand.company_name,
+                    "period_end": cand.period_end or "2025-12-31",
+                    "source_url": cand.json_url or cand.package_url or "",
+                    "status": "error",
+                    "notes": str(exc)[:300],
+                }], on_conflict="filing_id")
+
+    duration_ms = int((time.monotonic() - t0) * 1000)
+    sb.upsert_rows("ingestion_audit", [{
+        "run_id": f"{market.code}_{uuid.uuid4().hex[:12]}",
+        "country_code": market.code,
+        "tickers_checked": stats["checked"],
+        "tickers_promoted": stats["promoted"],
+        "tickers_quarantined": stats["quarantined"],
+        "tickers_incomplete_history": stats["incomplete_history"],
+        "duration_ms": duration_ms,
+        "notes": json.dumps(stats),
+    }], on_conflict="run_id")
+
+    if stats["quarantined"] > 0 or stats["errors"] > 0:
+        _send_alert_webhook(
+            f"[Equity Atlas] {market.code}: promoted={stats['promoted']}, quarantined={stats['quarantined']}, errors={stats['errors']}"
+        )
+    return stats
+
+
+def ingest_pdf_backfill_to_supabase(pdf_path: str, country_code: str, ticker: str) -> Dict[str, int]:
+    """Extract pre-2020 PDF statements, validate with Phase 1 gates, and promote verified years to Supabase."""
+    market = PHASE1_MARKETS[country_code.upper()]
+    sb = SupabaseClient()
+    extracted = extract_financials_from_pdf(pdf_path, default_currency=market.currency, target_currency=market.currency)
+
+    promoted = 0
+    quarantined = 0
+    prior_facts: Optional[Dict[str, float]] = None
+    fin_rows = []
+    for p in extracted:
+        gate = validate_filing_batch(p.facts_millions, p.currency, market.currency, prior_facts=prior_facts)
+        if not gate.passed:
+            quarantined += 1
+            sb.upsert_rows("quarantine_queue", [{
+                "country_code": market.code,
+                "ticker": ticker.upper(),
+                "filing_id": f"pdf_{os.path.basename(pdf_path)}_{p.fiscal_year}",
+                "gate_name": "PDF_BACKFILL_PHASE1",
+                "reasons": gate.errors,
+            }])
+            continue
+        prior_facts = p.facts_millions
+        fin_rows.append({
+            "country_code": market.code,
+            "ticker": ticker.upper(),
+            "period_label": p.period_label,
+            "period_type": "annual",
+            "end_date": p.end_date,
+            "currency": market.currency,
+            "facts_json": p.facts_millions,
+            "source_filing_id": f"pdf:{os.path.basename(pdf_path)}",
+        })
+        promoted += 1
+
+    if fin_rows:
+        sb.upsert_rows("financials", fin_rows, on_conflict="country_code,ticker,period_label")
+    return {"promoted": promoted, "quarantined": quarantined}
+
+
+def run_self_test() -> None:
+    # 1. Verify filings.xbrl.org JSON:API index parser
+    mock_index = {
+        "data": [{
+            "id": "filing_pt_edp_2025",
+            "attributes": {
+                "period_end": "2025-12-31",
+                "json_url": "/filings/123/report.json",
+                "package_url": "/filings/123/package.zip",
+            },
+            "relationships": {"entity": {"data": {"type": "entity", "id": "ent_1"}}},
+        }],
+        "included": [{
+            "type": "entity",
+            "id": "ent_1",
+            "attributes": {"identifier": "529900ABCDEF12345678", "name": "EDP - Energias de Portugal, S.A."},
+        }],
+    }
+    cands = parse_filings_index_payload(mock_index, "PT")
+    assert len(cands) == 1 and cands[0].company_name.startswith("EDP")
+
+    # 2. Verify xBRL-JSON parser + BGN->EUR conversion
+    mock_xbrl_json = {
+        "facts": {
+            "f1": {"value": 293000000.0, "dimensions": {"concept": "ifrs-full:Revenue", "period": "2025-01-01/2025-12-31", "unit": "iso4217:BGN"}},
+            "f2": {"value": 49100000.0, "dimensions": {"concept": "ifrs-full:ProfitLoss", "period": "2025-01-01/2025-12-31", "unit": "iso4217:BGN"}},
+            "f3": {"value": 270000000.0, "dimensions": {"concept": "ifrs-full:Assets", "period": "2025-12-31", "unit": "iso4217:BGN"}},
+            "f4": {"value": 219000000.0, "dimensions": {"concept": "ifrs-full:Equity", "period": "2025-12-31", "unit": "iso4217:BGN"}},
+        }
+    }
+    periods = parse_xbrl_json(mock_xbrl_json, target_currency="EUR")
+    assert len(periods) == 1
+    assert abs(periods[0].facts["revenue"] / 1_000_000.0 - 149.81) < 0.05
+
+    # 3. Verify Phase 0: Company Age & History Completeness
+    young_ok = evaluate_history_completeness(ipo_year=2023, collected_fiscal_years=[2023, 2024, 2025], target_end_year=2025)
+    assert young_ok.status == "COMPLETE_YOUNG"
+    old_missing = evaluate_history_completeness(ipo_year=2013, collected_fiscal_years=[2021, 2022, 2023, 2024, 2025], target_end_year=2025)
+    assert old_missing.status == "INCOMPLETE_BACKFILL" and len(old_missing.missing_years) == 5
+    gap_bad = evaluate_history_completeness(ipo_year=2020, collected_fiscal_years=[2020, 2021, 2023, 2024, 2025], target_end_year=2025)
+    assert gap_bad.status == "GAP_DETECTED" and gap_bad.gap_years == [2022]
+
+    # 4. Verify Phase 1: Accounting Identity, Scale Anomaly, Currency Lock & Price Guard
+    bad_bs = validate_filing_batch({"total_assets": 100.0, "equity": 40.0, "total_liabilities": 30.0, "revenue": 50.0}, "EUR", "EUR")
+    assert not bad_bs.passed and "BALANCE_SHEET_MISMATCH" in bad_bs.errors[0]
+    bad_scale = validate_filing_batch(
+        {"total_assets": 100000.0, "equity": 60000.0, "total_liabilities": 40000.0, "revenue": 50000.0},
+        "EUR", "EUR", prior_facts={"total_assets": 100.0, "revenue": 50.0},
+    )
+    assert not bad_scale.passed and any("SCALE_ANOMALY" in e for e in bad_scale.errors)
+    bad_fx = validate_filing_batch({"total_assets": 100.0, "equity": 60.0, "revenue": 50.0}, "RON", "EUR")
+    assert not bad_fx.passed and "CURRENCY_MISMATCH" in bad_fx.errors[0]
+    bad_px = validate_eod_price(close_price=2.0, prev_close=10.0, price_date=date(2025, 12, 12), reference_date=date(2025, 12, 12))
+    assert not bad_px.passed and "PRICE_SPIKE_GUARD" in bad_px.errors[0]
+
+    # 5. Verify Pre-2020 PDF Extractor + Phase 1 Gate
+    with tempfile.TemporaryDirectory() as tmp:
+        from reportlab.lib.pagesizes import letter
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Table
+        from reportlab.lib.styles import getSampleStyleSheet
+
+        pdf_file = os.path.join(tmp, "sample_annual_report.pdf")
+        doc = SimpleDocTemplate(pdf_file, pagesize=letter)
+        styles = getSampleStyleSheet()
+        story = [
+            Paragraph("Consolidated Statement of Financial Position (in thousands of EUR)", styles["Normal"]),
+            Table([
+                ["Line Item", "2018", "2019"],
+                ["Revenue", "120,000", "135,000"],
+                ["Net Profit", "18,000", "21,000"],
+                ["Total Assets", "250,000", "280,000"],
+                ["Total Equity", "150,000", "170,000"],
+                ["Total Liabilities", "100,000", "110,000"],
+            ]),
+        ]
+        doc.build(story)
+
+        pdf_periods = extract_financials_from_pdf(pdf_file, default_currency="EUR", target_currency="EUR")
+        assert len(pdf_periods) == 2
+        assert pdf_periods[0].fiscal_year == 2018 and pdf_periods[0].facts_millions["revenue"] == 120.0
+        gate_ok = validate_filing_batch(pdf_periods[1].facts_millions, "EUR", "EUR", prior_facts=pdf_periods[0].facts_millions)
+        assert gate_ok.passed
+
+        # 6. Verify SQLite + Ratios + JSON + Sitemap export
+        db_path = os.path.join(tmp, "screener.db")
+        conn = init_db(db_path)
+        upsert_company(conn, "PT", "EDP", "EDP - Energias de Portugal", "EUR", 4184.0)
+        facts_m = {k: round(v / 1_000_000.0, 2) for k, v in periods[0].facts.items()}
+        assert not validate_accounting_identities(facts_m)
+        periods[0].facts = facts_m
+        upsert_periods(conn, "PT", "EDP", periods)
+        ratios = compute_screener_ratios(facts_m, facts_m, price=3.80, shares_millions=4184.0, high_52w=4.20, low_52w=3.10)
+        upsert_ratios(conn, "PT", "EDP", ratios)
+        jpath = export_company_json(conn, "PT", "EDP", os.path.join(tmp, "api"))
+        spath = generate_sitemap(conn, "https://equityatlas.example", os.path.join(tmp, "sitemap.xml"))
+        assert os.path.exists(jpath) and os.path.exists(spath)
+        conn.close()
+
+    print("ALL TESTS PASSED")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Equity Atlas Data Engine")
+    parser.add_argument("--mode", choices=["test", "ingest", "pdf-backfill"], default="test")
+    parser.add_argument("--target", choices=["sqlite", "supabase"], default="supabase")
+    parser.add_argument("--countries", default="PT,BE,BG,HR,RO")
+    parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--pdf-path", default="")
+    parser.add_argument("--country", default="PT")
+    parser.add_argument("--ticker", default="")
+    args = parser.parse_args()
+
+    if args.mode == "test":
+        run_self_test()
+    elif args.mode == "ingest":
+        for code in [c.strip().upper() for c in args.countries.split(",") if c.strip()]:
+            if code not in PHASE1_MARKETS:
+                print(f"Skipping unknown country: {code}")
+                continue
+            stats = ingest_country_to_supabase(code, limit=args.limit)
+            print(f"[{code}] {stats}")
+    elif args.mode == "pdf-backfill":
+        if not args.pdf_path or not args.ticker:
+            raise ValueError("--pdf-path and --ticker are required for pdf-backfill")
+        print(ingest_pdf_backfill_to_supabase(args.pdf_path, args.country, args.ticker))
+
+
+if __name__ == "__main__":
+    main()
