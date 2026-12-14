@@ -1,6 +1,8 @@
-"""Incremental live ESEF downloader for filings.xbrl.org (PT, BE, BG, RO, HR)."""
+"""Incremental live ESEF downloader for filings.xbrl.org (PT, BE, BG, RO, HR) with retries."""
 
 import json
+import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -21,13 +23,21 @@ class FilingCandidate:
     report_url: Optional[str]
 
 
-def _http_get_bytes(url: str, timeout: int = 30) -> bytes:
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "EquityAtlasBot/1.0 (+https://equityatlas.local)"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+def _http_get_bytes(url: str, timeout: int = 45, retries: int = 3) -> bytes:
+    last_err: Optional[Exception] = None
+    for attempt in range(retries):
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "EquityAtlasBot/1.0 (+https://equityatlas.local)"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_err = exc
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+    raise RuntimeError(f"HTTP GET failed after {retries} attempts for {url}: {last_err}") from last_err
 
 
 def parse_filings_index_payload(payload: Dict[str, Any], country_code: str) -> List[FilingCandidate]:
@@ -80,7 +90,7 @@ def fetch_filings_index(country_code: str, page_size: int = 50) -> List[FilingCa
         f"&page[size]={page_size}"
         f"&sort=-period_end"
     )
-    raw = _http_get_bytes(url, timeout=30)
+    raw = _http_get_bytes(url, timeout=45, retries=3)
     payload = json.loads(raw.decode("utf-8"))
     return parse_filings_index_payload(payload, country_code)
 
@@ -88,14 +98,14 @@ def fetch_filings_index(country_code: str, page_size: int = 50) -> List[FilingCa
 def download_and_parse_candidate(candidate: FilingCandidate, target_currency: str = "EUR") -> List[ParsedPeriod]:
     """Prefer lightweight xBRL-JSON; fall back to ESEF .zip package if needed."""
     if candidate.json_url:
-        raw_json = _http_get_bytes(candidate.json_url, timeout=45)
+        raw_json = _http_get_bytes(candidate.json_url, timeout=45, retries=3)
         xbrl_json = json.loads(raw_json.decode("utf-8"))
         periods = parse_xbrl_json(xbrl_json, target_currency=target_currency)
         if periods:
             return periods
 
     if candidate.package_url:
-        raw_zip = _http_get_bytes(candidate.package_url, timeout=60)
+        raw_zip = _http_get_bytes(candidate.package_url, timeout=60, retries=3)
         return parse_esef_zip(raw_zip, target_currency=target_currency)
 
     raise ValueError(f"Filing {candidate.filing_id} has neither json_url nor package_url.")
