@@ -366,10 +366,14 @@ def main() -> None:
     elif args.mode == "ingest":
         for code in [c.strip().upper() for c in args.countries.split(",") if c.strip()]:
             if code not in PHASE1_MARKETS:
-                print(f"Skipping unknown country: {code}")
+                print(f"Skipping unknown country: {code}", flush=True)
                 continue
-            stats = ingest_country_to_supabase(code, limit=args.limit)
-            print(f"[{code}] {stats}")
+            try:
+                print(f"[{code}] Starting ingestion (limit={args.limit})...", flush=True)
+                stats = ingest_country_to_supabase(code, limit=args.limit)
+                print(f"[{code}] {stats}", flush=True)
+             except Exception as exc:
+                 print(f"[{code}] ERROR (continuing to next country): {exc}", flush=True)
     elif args.mode == "pdf-backfill":
         if not args.pdf_path or not args.ticker:
             raise ValueError("--pdf-path and --ticker are required for pdf-backfill")
