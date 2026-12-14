@@ -39,6 +39,30 @@ def _clean_number(raw_text: str, scale: int = 0, sign: Optional[str] = None) -> 
     return val
 
 
+def _normalize_fiscal_year(start_dt: Optional[str], end_dt: str) -> tuple[str, str]:
+    """Handle OIM xBRL-JSON exclusive end dates like 2024-01-01/2025-01-01 -> FY2024 (2024-12-31)."""
+    if start_dt and end_dt.endswith("-01-01"):
+        try:
+            start_yr = int(start_dt[:4])
+            end_yr = int(end_dt[:4])
+            if end_yr == start_yr + 1:
+                return str(start_yr), f"{start_yr}-12-31"
+        except ValueError:
+            pass
+    return end_dt[:4], end_dt
+
+
+def _is_non_consolidated_dim(dims: Dict[str, Any]) -> bool:
+    """Allow core dims and ConsolidatedMember; skip segment/separate-entity breakdowns."""
+    for k, v in dims.items():
+        if k in {"concept", "entity", "period", "unit"}:
+            continue
+        if k == "ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis" and str(v) == "ifrs-full:ConsolidatedMember":
+            continue
+        return True
+    return False
+
+
 def fetch_filings_xbrl_index(country_code: str, page_size: int = 25) -> List[Dict[str, Any]]:
     """Fetch public ESEF filing index from filings.xbrl.org JSON:API."""
     url = f"{FILINGS_XBRL_API}?filter[country]={country_code}&page[size]={page_size}&sort=-period_end"
@@ -63,9 +87,7 @@ def parse_xbrl_json(xbrl_json: Dict[str, Any], target_currency: str = "EUR") -> 
         concept = dims.get("concept")
         if concept not in reverse_map:
             continue
-        # Skip dimensional breakdowns (segments/subsidiaries) to keep consolidated totals
-        extra_dims = {k for k in dims if k not in {"concept", "entity", "period", "unit"}}
-        if extra_dims:
+        if _is_non_consolidated_dim(dims):
             continue
 
         period_str = dims.get("period", "")
@@ -77,6 +99,8 @@ def parse_xbrl_json(xbrl_json: Dict[str, Any], target_currency: str = "EUR") -> 
             val = float(raw_val)
         except (TypeError, ValueError):
             continue
+
+        canonical = reverse_map[concept]
 
         # Convert fixed-peg legacy currencies to EUR if requested
         src_curr = "EUR"
@@ -93,17 +117,16 @@ def parse_xbrl_json(xbrl_json: Dict[str, Any], target_currency: str = "EUR") -> 
         else:
             start_dt, end_dt = None, period_str[:10]
 
-        year = end_dt[:4]
+        year, norm_end_dt = _normalize_fiscal_year(start_dt, end_dt)
         label = f"FY{year}"
         if label not in by_period:
             by_period[label] = ParsedPeriod(
                 period_label=label,
                 period_type="annual",
                 start_date=start_dt,
-                end_date=end_dt,
+                end_date=norm_end_dt,
                 currency=target_currency,
             )
-        canonical = reverse_map[concept]
         by_period[label].facts.setdefault(canonical, val)
 
     return sorted(by_period.values(), key=lambda p: p.end_date)
@@ -162,23 +185,22 @@ def parse_ixbrl_bytes(xhtml_bytes: bytes, target_currency: str = "EUR") -> List[
         if val is None:
             continue
 
+        canonical = reverse_map[name]
         unit_ref = elem.get("unitRef", "")
         src_curr = units.get(unit_ref, target_currency)
-        if target_currency == "EUR" and src_curr in FIXED_FX_TO_EUR and canonical != "eps":
-            val = val / FIXED_FX_TO_EUR[src_curr]
-        elif target_currency == "EUR" and src_curr in FIXED_FX_TO_EUR and elem.get("name", "").endswith("PerShare"):
+        if target_currency == "EUR" and src_curr in FIXED_FX_TO_EUR:
             val = val / FIXED_FX_TO_EUR[src_curr]
 
-        label = f"FY{end_dt[:4]}"
+        year, norm_end_dt = _normalize_fiscal_year(start_dt, end_dt)
+        label = f"FY{year}"
         if label not in by_period:
             by_period[label] = ParsedPeriod(
                 period_label=label,
                 period_type="annual",
                 start_date=start_dt,
-                end_date=end_dt,
+                end_date=norm_end_dt,
                 currency=target_currency,
             )
-        canonical = reverse_map[name]
         by_period[label].facts.setdefault(canonical, val)
 
     return sorted(by_period.values(), key=lambda p: p.end_date)
