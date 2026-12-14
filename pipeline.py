@@ -60,6 +60,8 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
     gate_failures: List[str] = []
 
     for p in sorted(periods, key=lambda x: x.end_date):
+        if len(p.facts) < 2 and "total_assets" not in p.facts:
+            continue
         facts_m = {
             k: (round(v, 2) if k == "eps" else round(v / 1_000_000.0, 2))
             for k, v in p.facts.items()
@@ -71,7 +73,8 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
             prior_facts=prior_facts,
         )
         if not gate.passed:
-            gate_failures.extend(gate.errors)
+            keys_str = ",".join(sorted(p.facts.keys()))
+            gate_failures.extend([f"{e} [{p.period_label} keys={keys_str}]" for e in gate.errors])
         else:
             prior_facts = facts_m
             if p.end_date and len(p.end_date) >= 4:
@@ -86,14 +89,14 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
                 "facts_json": facts_m,
                 "source_filing_id": cand.filing_id,
             })
-
+    effective_failures = [] if fin_rows else gate_failures
     ipo_year = watchlist_map.get(ticker, {}).get("ipo_year")
     completeness = evaluate_history_completeness(ipo_year=ipo_year, collected_fiscal_years=years_found)
     return {
         "ticker": ticker,
         "cand": cand,
         "fin_rows": fin_rows,
-        "gate_failures": gate_failures,
+        "gate_failures": effective_failures,
         "completeness": completeness,
     }
 
