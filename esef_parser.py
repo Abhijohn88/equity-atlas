@@ -40,13 +40,16 @@ def _clean_number(raw_text: str, scale: int = 0, sign: Optional[str] = None) -> 
 
 
 def _normalize_fiscal_year(start_dt: Optional[str], end_dt: str) -> tuple[str, str]:
-    """Handle OIM xBRL-JSON exclusive end dates like 2024-01-01/2025-01-01 -> FY2024 (2024-12-31)."""
-    if start_dt and end_dt.endswith("-01-01"):
+    """Handle OIM xBRL-JSON exclusive end dates (2024-01-01/2025-01-01 or 2025-01-01 instant) -> FY2024."""
+    if end_dt.endswith("-01-01"):
         try:
-            start_yr = int(start_dt[:4])
             end_yr = int(end_dt[:4])
-            if end_yr == start_yr + 1:
-                return str(start_yr), f"{start_yr}-12-31"
+            if start_dt:
+                start_yr = int(start_dt[:4])
+                if end_yr == start_yr + 1:
+                    return str(start_yr), f"{start_yr}-12-31"
+            else:
+                return str(end_yr - 1), f"{end_yr - 1}-12-31"
         except ValueError:
             pass
     return end_dt[:4], end_dt
