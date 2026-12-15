@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       countries:
-        description: "Comma-separated country codes (e.g. PT,BE,BG,HR,RO)"
+        description: "Comma-separated country codes (PT,BE,HR,RO)"
         required: true
-        default: "PT,BE,BG,HR,RO"
+        default: "PT,BE,HR,RO"
       limit:
-        description: "Max filings per country per run (use 200 for initial full backfill)"
+        description: "Max filings per country per run"
         required: true
-        default: "25"
+        default: "50"
 
 jobs:
   ingest:
@@ -21,15 +21,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install Tesseract OCR + EU language packs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-nld tesseract-ocr-fra tesseract-ocr-hrv tesseract-ocr-ron
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install lxml pdfplumber reportlab
+        run: pip install lxml pdfplumber reportlab pytesseract pypdfium2 pillow
 
-      - name: Run Phase 0, Phase 1 & PDF extractor self-tests
+      - name: Run Phase 0, Phase 1 & OCR self-tests
         run: python3 pipeline.py --mode test
 
       - name: Run concurrent ESEF ingestion & validation to Supabase
@@ -41,5 +46,5 @@ jobs:
           python3 pipeline.py \
             --mode ingest \
             --target supabase \
-            --countries "${{ github.event.inputs.countries || 'PT,BE,BG,HR,RO' }}" \
-            --limit "${{ github.event.inputs.limit || '25' }}"
+            --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}" \
+            --limit "${{ github.event.inputs.limit || '50' }}"
