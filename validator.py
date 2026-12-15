@@ -1,7 +1,8 @@
-"""Phase 0 (Age & History Completeness) + Phase 1 (Accounting, Scale, Currency & Price) validation gates."""
+"""Strict Phase 0 (Existence & History Completeness) + Phase 1 (Cent-Exact Math, Conflict & Price) gates."""
 
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from typing import Dict, List, Optional
 
 
@@ -23,6 +24,10 @@ class ValidationGateResult:
     warnings: List[str] = field(default_factory=list)
 
 
+def _d(val: float) -> Decimal:
+    return Decimal(str(val))
+
+
 def evaluate_history_completeness(
     ipo_year: Optional[int],
     collected_fiscal_years: List[int],
@@ -40,7 +45,6 @@ def evaluate_history_completeness(
     collected_in_window = [y for y in unique_years if y >= window_start]
     missing = [y for y in expected_seq if y not in collected_in_window]
 
-    # Detect internal gaps between the earliest and latest collected years
     gaps: List[int] = []
     if len(collected_in_window) >= 2:
         for i in range(1, len(collected_in_window)):
@@ -82,44 +86,84 @@ def evaluate_history_completeness(
     )
 
 
+def detect_fact_conflicts(
+    incoming_exact: Dict[str, float],
+    existing_exact: Optional[Dict[str, float]] = None,
+    intra_filing_conflicts: Optional[Dict[str, List[float]]] = None,
+    cent_tolerance: Decimal = Decimal("0.01"),
+) -> List[str]:
+    """Zero-conflict policy: if two sources or tags disagree by > 1 cent, the data is invalid."""
+    errors: List[str] = []
+    if intra_filing_conflicts:
+        for key, vals in intra_filing_conflicts.items():
+            uniq = sorted(set(round(v, 2) for v in vals))
+            if len(uniq) > 1 and (_d(max(uniq)) - _d(min(uniq))) > cent_tolerance:
+                errors.append(f"CONFLICT_INTRA_FILING_{key.upper()}: values={uniq}")
+
+    if existing_exact:
+        for key, new_val in incoming_exact.items():
+            if key in existing_exact:
+                diff = abs(_d(new_val) - _d(existing_exact[key]))
+                if diff > cent_tolerance:
+                    errors.append(
+                        f"CONFLICT_CROSS_FILING_{key.upper()}: existing={existing_exact[key]:.2f} vs incoming={new_val:.2f}"
+                    )
+    return errors
+
+
 def validate_filing_batch(
-    facts: Dict[str, float],
+    facts_exact: Dict[str, float],
     filing_currency: str,
     expected_currency: str,
     prior_facts: Optional[Dict[str, float]] = None,
+    existing_same_period: Optional[Dict[str, float]] = None,
+    intra_filing_conflicts: Optional[Dict[str, List[float]]] = None,
+    cent_tolerance: Decimal = Decimal("0.01"),
 ) -> ValidationGateResult:
-    """Phase 1 Gate: Hard math, scale-jump, and currency checks before promoting to production."""
+    """Phase 1 Gate: Cent-exact accounting identities, zero-conflict check, scale guard, and currency lock."""
     errors: List[str] = []
     warnings: List[str] = []
 
-    # 1. Currency lock
+    errors.extend(
+        detect_fact_conflicts(
+            facts_exact,
+            existing_exact=existing_same_period,
+            intra_filing_conflicts=intra_filing_conflicts,
+            cent_tolerance=cent_tolerance,
+        )
+    )
+
     if filing_currency.upper() != expected_currency.upper():
         errors.append(f"CURRENCY_MISMATCH: got {filing_currency}, expected {expected_currency}")
 
-    # 2. Core non-null / non-zero sanity
-    assets = facts.get("total_assets", 0.0)
-    equity = facts.get("equity", 0.0)
-    liabilities = facts.get("total_liabilities")
-    revenue = facts.get("revenue", 0.0)
+    assets = _d(facts_exact.get("total_assets", 0.0))
+    equity = _d(facts_exact.get("equity", 0.0))
+    liabilities_raw = facts_exact.get("total_liabilities")
+    revenue = _d(facts_exact.get("revenue", 0.0))
 
-    if assets <= 0:
+    if assets <= Decimal("0"):
         errors.append(f"INVALID_ASSETS: total_assets={assets}")
 
-    # 3. Balance Sheet Identity: Assets == Equity + Liabilities (+/- 1.5% rounding tolerance)
-    if liabilities is not None and assets > 0:
-        rhs = equity + liabilities
-        diff_pct = abs(assets - rhs) / assets
-        if diff_pct > 0.015:
+    if liabilities_raw is not None and assets > Decimal("0"):
+        rhs = equity + _d(liabilities_raw)
+        diff = abs(assets - rhs)
+        if diff > cent_tolerance:
             errors.append(
-                f"BALANCE_SHEET_MISMATCH: assets={assets:.2f} vs equity+liab={rhs:.2f} (diff={diff_pct*100:.2f}%)"
+                f"BALANCE_SHEET_MISMATCH: assets={assets:.2f} vs equity+liab={rhs:.2f} (diff={diff:.2f})"
             )
-    elif assets > 0 and equity > assets * 1.015:
+    elif assets > Decimal("0") and equity > assets + cent_tolerance:
         errors.append(f"EQUITY_EXCEEDS_ASSETS: equity={equity:.2f} > assets={assets:.2f}")
 
-    # 4. Scale Anomaly Guard (catches 1,000x iXBRL unit/scale bugs against prior verified period)
+    if all(k in facts_exact for k in ("pbt", "tax_expense", "net_profit")):
+        pbt = _d(facts_exact["pbt"])
+        tax = _d(facts_exact["tax_expense"])
+        net_p = _d(facts_exact["net_profit"])
+        if abs((pbt - tax) - net_p) > cent_tolerance and abs((pbt + tax) - net_p) > cent_tolerance:
+            errors.append(f"INCOME_IDENTITY_MISMATCH: pbt={pbt:.2f}, tax={tax:.2f}, net={net_p:.2f}")
+
     if prior_facts:
         for key in ("revenue", "total_assets"):
-            curr_val = abs(facts.get(key, 0.0))
+            curr_val = abs(facts_exact.get(key, 0.0))
             prev_val = abs(prior_facts.get(key, 0.0))
             if curr_val > 0 and prev_val > 0:
                 ratio = curr_val / prev_val
@@ -128,7 +172,7 @@ def validate_filing_batch(
                         f"SCALE_ANOMALY_{key.upper()}: current={curr_val:.2f} vs prior={prev_val:.2f} (ratio={ratio:.2f}x)"
                     )
 
-    if revenue <= 0:
+    if revenue <= Decimal("0"):
         warnings.append("ZERO_OR_NEGATIVE_REVENUE: verify if holding/bank/REIT")
 
     return ValidationGateResult(
@@ -136,6 +180,19 @@ def validate_filing_batch(
         status="VERIFIED" if not errors else "QUARANTINED",
         errors=errors,
         warnings=warnings,
+    )
+
+
+def evaluate_publish_readiness(
+    entity_status: str,
+    history_status: str,
+    validation_status: str,
+) -> bool:
+    """Strict Website Gate: only publish ACTIVE companies with COMPLETE history and VERIFIED cent-exact math."""
+    return (
+        entity_status.upper() == "ACTIVE"
+        and history_status in {"COMPLETE_FULL", "COMPLETE_YOUNG"}
+        and validation_status == "VERIFIED"
     )
 
 
