@@ -49,8 +49,9 @@ def _send_alert_webhook(message: str) -> None:
         pass
 
 
-def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
-    ticker = _slug_ticker(cand.company_name, cand.lei)
+def _process_candidate(cand, market, watchlist_map: Dict[str, dict], watchlist_by_lei: Optional[Dict[str, dict]] = None) -> dict:
+    wl_entry = (watchlist_by_lei or {}).get((cand.lei or "").upper())
+    ticker = wl_entry["ticker"] if wl_entry else _slug_ticker(cand.company_name, cand.lei)
     gleif = fetch_gleif_entity(cand.lei)
     entity_status = gleif.entity_status if gleif else "UNKNOWN"
     incorporation_date = gleif.incorporation_date if gleif else None
@@ -122,7 +123,9 @@ def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: 
     candidates = fetch_filings_index(market.filings_xbrl_country, page_size=max(limit * 2, 30))
 
     wl_markets = _load_watchlist()
-    wl_tickers = {item["ticker"]: item for item in wl_markets.get(market.code, {}).get("tickers", [])}
+    wl_list = wl_markets.get(market.code, {}).get("tickers", [])
+    wl_tickers = {item["ticker"]: item for item in wl_list}
+    wl_by_lei = {item["lei"].upper(): item for item in wl_list if item.get("lei")}
 
     pending = []
     stats = {"checked": 0, "skipped": 0, "promoted": 0, "quarantined": 0, "incomplete_history": 0, "errors": 0}
@@ -130,13 +133,16 @@ def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: 
         if len(pending) >= limit:
             break
         stats["checked"] += 1
+        if wl_by_lei and (cand.lei or "").upper() not in wl_by_lei:
+            stats["skipped"] += 1
+            continue
         if cand.filing_id in seen_ids:
             stats["skipped"] += 1
             continue
         pending.append(cand)
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        future_map = {pool.submit(_process_candidate, cand, market, wl_tickers): cand for cand in pending}
+        future_map = {pool.submit(_process_candidate, cand, market, wl_tickers, wl_by_lei): cand for cand in pending}
         for fut in as_completed(future_map):
             cand = future_map[fut]
             try:
@@ -269,6 +275,7 @@ def ingest_pdf_backfill_to_supabase(pdf_path: str, country_code: str, ticker: st
 
 
 def run_self_test() -> None:
+    # 1. Verify filings.xbrl.org JSON:API index parser
     mock_index = {
         "data": [{
             "id": "filing_pt_edp_2025",
@@ -288,6 +295,7 @@ def run_self_test() -> None:
     cands = parse_filings_index_payload(mock_index, "PT")
     assert len(cands) == 1 and cands[0].company_name.startswith("EDP")
 
+    # 2. Verify xBRL-JSON parser + BGN->EUR conversion
     mock_xbrl_json = {
         "facts": {
             "f1": {"value": 293000000.0, "dimensions": {"concept": "ifrs-full:Revenue", "period": "2025-01-01T00:00:00/2026-01-01T00:00:00", "unit": "iso4217:BGN"}},
@@ -300,6 +308,7 @@ def run_self_test() -> None:
     assert len(periods) == 1
     assert abs(periods[0].facts["revenue"] / 1_000_000.0 - 149.81) < 0.05
 
+    # 3. Verify Phase 0: Company Age & History Completeness
     young_ok = evaluate_history_completeness(ipo_year=2023, collected_fiscal_years=[2023, 2024, 2025], target_end_year=2025)
     assert young_ok.status == "COMPLETE_YOUNG"
     old_missing = evaluate_history_completeness(ipo_year=2013, collected_fiscal_years=[2021, 2022, 2023, 2024, 2025], target_end_year=2025)
@@ -307,6 +316,7 @@ def run_self_test() -> None:
     gap_bad = evaluate_history_completeness(ipo_year=2020, collected_fiscal_years=[2020, 2021, 2023, 2024, 2025], target_end_year=2025)
     assert gap_bad.status == "GAP_DETECTED" and gap_bad.gap_years == [2022]
 
+    # 4. Verify Phase 1: Accounting Identity, Scale Anomaly, Currency Lock & Price Guard
     bad_cent = validate_filing_batch({"total_assets": 100.00, "equity": 60.00, "total_liabilities": 39.98, "revenue": 50.0}, "EUR", "EUR")
     assert not bad_cent.passed and "BALANCE_SHEET_MISMATCH" in bad_cent.errors[0]
     bad_conflict = validate_filing_batch({"total_assets": 100.0, "equity": 60.0, "revenue": 50.0}, "EUR", "EUR", existing_same_period={"revenue": 50.05})
@@ -325,6 +335,7 @@ def run_self_test() -> None:
     bad_px = validate_eod_price(close_price=2.0, prev_close=10.0, price_date=date(2025, 12, 12), reference_date=date(2025, 12, 12))
     assert not bad_px.passed and "PRICE_SPIKE_GUARD" in bad_px.errors[0]
 
+    # 5. Verify Pre-2020 PDF Extractor + Phase 1 Gate
     with tempfile.TemporaryDirectory() as tmp:
         from reportlab.lib.pagesizes import letter
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Table
@@ -352,6 +363,7 @@ def run_self_test() -> None:
         gate_ok = validate_filing_batch(pdf_periods[1].facts_millions, "EUR", "EUR", prior_facts=pdf_periods[0].facts_millions)
         assert gate_ok.passed
 
+        # 6. Verify SQLite + Ratios + JSON + Sitemap export
         db_path = os.path.join(tmp, "screener.db")
         conn = init_db(db_path)
         upsert_company(conn, "PT", "EDP", "EDP - Energias de Portugal", "EUR", 4184.0)
@@ -373,7 +385,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Equity Atlas Data Engine")
     parser.add_argument("--mode", choices=["test", "ingest", "pdf-backfill"], default="test")
     parser.add_argument("--target", choices=["sqlite", "supabase"], default="supabase")
-    parser.add_argument("--countries", default="PT,BE,BG,HR,RO")
+    parser.add_argument("--countries", default="PT,BE,HR,RO")
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--pdf-path", default="")
     parser.add_argument("--country", default="PT")
