@@ -13,6 +13,10 @@ on:
         description: "Max filings per country per run"
         required: true
         default: "50"
+      force:
+        description: "Re-ingest even if filing_id was previously logged (true/false)"
+        required: true
+        default: "false"
 
 jobs:
   ingest:
@@ -43,8 +47,13 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
           python3 pipeline.py \
             --mode ingest \
             --target supabase \
             --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}" \
-            --limit "${{ github.event.inputs.limit || '50' }}"
+            --limit "${{ github.event.inputs.limit || '50' }}" \
+            $FORCE_FLAG
