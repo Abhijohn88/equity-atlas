@@ -234,44 +234,58 @@ def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: 
     return stats
 
 
+def _download_pdf_if_url(pdf_path_or_url: str, tmp_dir: str) -> str:
+    if pdf_path_or_url.startswith(("http://", "https://")):
+        dest = os.path.join(tmp_dir, os.path.basename(pdf_path_or_url.split("?")[0]) or "report.pdf")
+        req = urllib.request.Request(pdf_path_or_url, headers={"User-Agent": "EquityAtlas/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+            out.write(resp.read())
+        return dest
+    return pdf_path_or_url
+
+
 def ingest_pdf_backfill_to_supabase(pdf_path: str, country_code: str, ticker: str) -> Dict[str, int]:
-    """Extract pre-2020 PDF statements, validate with Phase 1 gates, and promote verified years to Supabase."""
+    """Extract pre-2020 digital/OCR PDF statements, validate cent-exact math, and promote to Supabase."""
     market = PHASE1_MARKETS[country_code.upper()]
     sb = SupabaseClient()
-    extracted = extract_financials_from_pdf(pdf_path, default_currency=market.currency, target_currency=market.currency)
+    with tempfile.TemporaryDirectory() as tmp:
+        local_pdf = _download_pdf_if_url(pdf_path, tmp)
+        extracted = extract_financials_from_pdf(local_pdf, default_currency=market.currency, target_currency=market.currency)
 
-    promoted = 0
-    quarantined = 0
-    prior_facts: Optional[Dict[str, float]] = None
-    fin_rows = []
-    for p in extracted:
-        gate = validate_filing_batch(p.facts_millions, p.currency, market.currency, prior_facts=prior_facts)
-        if not gate.passed:
-            quarantined += 1
-            sb.upsert_rows("quarantine_queue", [{
+        promoted = 0
+        quarantined = 0
+        prior_exact: Optional[Dict[str, float]] = None
+        fin_rows = []
+        source_tag = os.path.basename(local_pdf)
+        for p in extracted:
+            gate = validate_filing_batch(p.facts_exact, p.currency, market.currency, prior_facts=prior_exact)
+            if not gate.passed:
+                quarantined += 1
+                sb.upsert_rows("quarantine_queue", [{
+                    "country_code": market.code,
+                    "ticker": ticker.upper(),
+                    "filing_id": f"{p.extraction_method}_{source_tag}_{p.fiscal_year}",
+                    "gate_name": f"PDF_BACKFILL_{p.extraction_method.upper()}",
+                    "reasons": gate.errors,
+                }])
+                continue
+            prior_exact = p.facts_exact
+            fin_rows.append({
                 "country_code": market.code,
                 "ticker": ticker.upper(),
-                "filing_id": f"pdf_{os.path.basename(pdf_path)}_{p.fiscal_year}",
-                "gate_name": "PDF_BACKFILL_PHASE1",
-                "reasons": gate.errors,
-            }])
-            continue
-        prior_facts = p.facts_millions
-        fin_rows.append({
-            "country_code": market.code,
-            "ticker": ticker.upper(),
-            "period_label": p.period_label,
-            "period_type": "annual",
-            "end_date": p.end_date,
-            "currency": market.currency,
-            "facts_json": p.facts_millions,
-            "source_filing_id": f"pdf:{os.path.basename(pdf_path)}",
-        })
-        promoted += 1
+                "period_label": p.period_label,
+                "period_type": "annual",
+                "end_date": p.end_date,
+                "currency": market.currency,
+                "facts_json": p.facts_millions,
+                "raw_facts_exact": p.facts_exact,
+                "source_filing_id": f"{p.extraction_method}:{source_tag}",
+            })
+            promoted += 1
 
-    if fin_rows:
-        sb.upsert_rows("financials", fin_rows, on_conflict="country_code,ticker,period_label")
-    return {"promoted": promoted, "quarantined": quarantined}
+        if fin_rows:
+            sb.upsert_rows("financials", fin_rows, on_conflict="country_code,ticker,period_label")
+        return {"promoted": promoted, "quarantined": quarantined}
 
 
 def run_self_test() -> None:
@@ -362,6 +376,37 @@ def run_self_test() -> None:
         assert pdf_periods[0].fiscal_year == 2018 and pdf_periods[0].facts_millions["revenue"] == 120.0
         gate_ok = validate_filing_batch(pdf_periods[1].facts_millions, "EUR", "EUR", prior_facts=pdf_periods[0].facts_millions)
         assert gate_ok.passed
+        assert pdf_periods[0].facts_exact["revenue"] == 120_000_000.0
+
+        # 5b. Verify Scanned Image-Only PDF -> Tesseract OCR -> Cent-Exact Gatekeeper
+        from PIL import Image, ImageDraw, ImageFont
+        from reportlab.platypus import Image as RLImage
+        img = Image.new("RGB", (1400, 700), "white")
+        draw = ImageDraw.Draw(img)
+        font = ImageFont.load_default(size=26) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+        lines = [
+            "Consolidated Statement of Financial Position (in thousands of EUR)",
+            "Line Item                      2017        2018",
+            "Revenue                     100,000     115,000",
+            "Net Profit                   12,000      15,000",
+            "Total Assets                200,000     220,000",
+            "Total Equity                120,000     130,000",
+            "Total Liabilities            80,000      90,000",
+        ]
+        for idx, line in enumerate(lines):
+            draw.text((40, 40 + idx * 70), line, fill="black", font=font)
+        scan_img_path = os.path.join(tmp, "scanned_page.png")
+        img.save(scan_img_path)
+
+        scanned_pdf = os.path.join(tmp, "scanned_annual_report.pdf")
+        sdoc = SimpleDocTemplate(scanned_pdf, pagesize=letter)
+        sdoc.build([RLImage(scan_img_path, width=500, height=250)])
+
+        ocr_periods = extract_financials_from_pdf(scanned_pdf, default_currency="EUR", target_currency="EUR")
+        assert len(ocr_periods) == 2 and ocr_periods[0].extraction_method == "ocr"
+        assert ocr_periods[0].facts_exact["total_assets"] == 200_000_000.0
+        ocr_gate = validate_filing_batch(ocr_periods[1].facts_exact, "EUR", "EUR", prior_facts=ocr_periods[0].facts_exact)
+        assert ocr_gate.passed
 
         # 6. Verify SQLite + Ratios + JSON + Sitemap export
         db_path = os.path.join(tmp, "screener.db")
