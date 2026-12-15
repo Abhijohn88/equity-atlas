@@ -1,0 +1,50 @@
+name: Pre-2020 OAM PDF & OCR Backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      country:
+        description: "Country code (PT, BE, HR, RO)"
+        required: true
+        default: "PT"
+      ticker:
+        description: "Exchange ticker from watchlist.json (e.g. EDP, KBC, TLV)"
+        required: true
+      pdf_url:
+        description: "Direct URL to historical annual report PDF"
+        required: true
+
+jobs:
+  pdf-backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tesseract OCR + EU language packs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-nld tesseract-ocr-fra tesseract-ocr-hrv tesseract-ocr-ron
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install lxml pdfplumber reportlab pytesseract pypdfium2 pillow
+
+      - name: Run self-tests (including scanned-PDF OCR gate)
+        run: python3 pipeline.py --mode test
+
+      - name: Extract, OCR, validate cent-exact, and store in Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          python3 pipeline.py \
+            --mode pdf-backfill \
+            --country "${{ github.event.inputs.country }}" \
+            --ticker "${{ github.event.inputs.ticker }}" \
+            --pdf-path "${{ github.event.inputs.pdf_url }}"
