@@ -20,6 +20,7 @@ class ParsedPeriod:
     end_date: str
     currency: str
     facts: Dict[str, float] = field(default_factory=dict)
+    conflicts: Dict[str, List[float]] = field(default_factory=dict)
 
 
 def _clean_number(raw_text: str, scale: int = 0, sign: Optional[str] = None) -> Optional[float]:
@@ -105,7 +106,6 @@ def parse_xbrl_json(xbrl_json: Dict[str, Any], target_currency: str = "EUR") -> 
 
         canonical = reverse_map[concept]
 
-        # Convert fixed-peg legacy currencies to EUR if requested
         src_curr = "EUR"
         for code in FIXED_FX_TO_EUR:
             if code in unit_str:
@@ -130,7 +130,11 @@ def parse_xbrl_json(xbrl_json: Dict[str, Any], target_currency: str = "EUR") -> 
                 end_date=norm_end_dt,
                 currency=target_currency,
             )
-        by_period[label].facts.setdefault(canonical, val)
+        existing = by_period[label].facts.get(canonical)
+        if existing is not None and abs(existing - val) > 0.01:
+            by_period[label].conflicts.setdefault(canonical, [existing]).append(val)
+        else:
+            by_period[label].facts[canonical] = val
 
     return sorted(by_period.values(), key=lambda p: p.end_date)
 
@@ -140,7 +144,6 @@ def parse_ixbrl_bytes(xhtml_bytes: bytes, target_currency: str = "EUR") -> List[
     parser = etree.XMLParser(recover=True, huge_tree=True)
     root = etree.fromstring(xhtml_bytes, parser=parser)
 
-    # Extract contexts: context_id -> (start_date, end_date, has_dimensions)
     contexts: Dict[str, tuple] = {}
     for ctx in root.xpath(".//*[local-name()='context']"):
         cid = ctx.get("id")
@@ -155,7 +158,6 @@ def parse_ixbrl_bytes(xhtml_bytes: bytes, target_currency: str = "EUR") -> List[
         elif start and end:
             contexts[cid] = (start[0].strip()[:10], end[0].strip()[:10], has_dims)
 
-    # Extract units: unit_id -> currency code
     units: Dict[str, str] = {}
     for unit in root.xpath(".//*[local-name()='unit']"):
         uid = unit.get("id")
@@ -204,7 +206,11 @@ def parse_ixbrl_bytes(xhtml_bytes: bytes, target_currency: str = "EUR") -> List[
                 end_date=norm_end_dt,
                 currency=target_currency,
             )
-        by_period[label].facts.setdefault(canonical, val)
+        existing = by_period[label].facts.get(canonical)
+        if existing is not None and abs(existing - val) > 0.01:
+            by_period[label].conflicts.setdefault(canonical, [existing]).append(val)
+        else:
+            by_period[label].facts[canonical] = val
 
     return sorted(by_period.values(), key=lambda p: p.end_date)
 
