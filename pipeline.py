@@ -115,12 +115,12 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict], watchlist_b
     }
 
 
-def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: int = 6) -> Dict[str, int]:
+def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: int = 6, force: bool = False) -> Dict[str, int]:
     t0 = time.monotonic()
     market = PHASE1_MARKETS[country_code.upper()]
     sb = SupabaseClient()
     seen_ids = sb.get_ingested_filing_ids(market.code)
-    candidates = fetch_filings_index(market.filings_xbrl_country, page_size=max(limit * 2, 30))
+    candidates = fetch_filings_index(market.filings_xbrl_country, page_size=max(limit * 4, 100))
 
     wl_markets = _load_watchlist()
     wl_list = wl_markets.get(market.code, {}).get("tickers", [])
@@ -136,7 +136,7 @@ def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: 
         if wl_by_lei and (cand.lei or "").upper() not in wl_by_lei:
             stats["skipped"] += 1
             continue
-        if cand.filing_id in seen_ids:
+        if not force and cand.filing_id in seen_ids:
             stats["skipped"] += 1
             continue
         pending.append(cand)
@@ -435,6 +435,7 @@ def main() -> None:
     parser.add_argument("--pdf-path", default="")
     parser.add_argument("--country", default="PT")
     parser.add_argument("--ticker", default="")
+    parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
     if args.mode == "test":
@@ -446,7 +447,7 @@ def main() -> None:
                 continue
             try:
                 print(f"[{code}] Starting ingestion (limit={args.limit})...", flush=True)
-                stats = ingest_country_to_supabase(code, limit=args.limit)
+                stats = ingest_country_to_supabase(code, limit=args.limit, force=args.force)
                 print(f"[{code}] {stats}", flush=True)
             except Exception as exc:
                 print(f"[{code}] ERROR (continuing to next country): {exc}", flush=True)
