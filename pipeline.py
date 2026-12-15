@@ -15,11 +15,12 @@ from typing import Dict, List, Optional
 from config import PHASE1_MARKETS
 from downloaders import download_and_parse_candidate, fetch_filings_index, parse_filings_index_payload
 from esef_parser import parse_xbrl_json
+from gleif_client import fetch_gleif_entity
 from pdf_extractor import extract_financials_from_pdf
 from ratio_engine import compute_screener_ratios, validate_accounting_identities
 from storage import export_company_json, generate_sitemap, init_db, upsert_company, upsert_periods, upsert_ratios
 from supabase_client import SupabaseClient
-from validator import evaluate_history_completeness, validate_eod_price, validate_filing_batch
+from validator import evaluate_history_completeness, evaluate_publish_readiness, validate_eod_price, validate_filing_batch
 
 
 def _slug_ticker(company_name: str, lei: str) -> str:
@@ -50,33 +51,39 @@ def _send_alert_webhook(message: str) -> None:
 
 def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
     ticker = _slug_ticker(cand.company_name, cand.lei)
+    gleif = fetch_gleif_entity(cand.lei)
+    entity_status = gleif.entity_status if gleif else "UNKNOWN"
+    incorporation_date = gleif.incorporation_date if gleif else None
+
     periods = download_and_parse_candidate(cand, target_currency=market.currency)
     if not periods:
         raise ValueError("No IFRS facts extracted")
 
     fin_rows = []
     years_found: List[int] = []
-    prior_facts: Optional[Dict[str, float]] = None
+    prior_exact: Optional[Dict[str, float]] = None
     gate_failures: List[str] = []
 
     for p in sorted(periods, key=lambda x: x.end_date):
         if len(p.facts) < 2 and "total_assets" not in p.facts:
             continue
+        facts_exact = {k: round(v, 2) for k, v in p.facts.items()}
         facts_m = {
             k: (round(v, 2) if k == "eps" else round(v / 1_000_000.0, 2))
-            for k, v in p.facts.items()
+            for k, v in facts_exact.items()
         }
         gate = validate_filing_batch(
-            facts_m,
+            facts_exact,
             filing_currency=market.currency,
             expected_currency=market.currency,
-            prior_facts=prior_facts,
+            prior_facts=prior_exact,
+            intra_filing_conflicts=getattr(p, "conflicts", None),
         )
         if not gate.passed:
             keys_str = ",".join(sorted(p.facts.keys()))
             gate_failures.extend([f"{e} [{p.period_label} keys={keys_str}]" for e in gate.errors])
         else:
-            prior_facts = facts_m
+            prior_exact = facts_exact
             if p.end_date and len(p.end_date) >= 4:
                 years_found.append(int(p.end_date[:4]))
             fin_rows.append({
@@ -87,14 +94,20 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict]) -> dict:
                 "end_date": p.end_date,
                 "currency": market.currency,
                 "facts_json": facts_m,
+                "raw_facts_exact": facts_exact,
                 "source_filing_id": cand.filing_id,
             })
+
     effective_failures = [] if fin_rows else gate_failures
     ipo_year = watchlist_map.get(ticker, {}).get("ipo_year")
     completeness = evaluate_history_completeness(ipo_year=ipo_year, collected_fiscal_years=years_found)
+    publish_ready = evaluate_publish_readiness(entity_status, completeness.status, "VERIFIED" if not effective_failures else "QUARANTINED")
     return {
         "ticker": ticker,
         "cand": cand,
+        "entity_status": entity_status,
+        "incorporation_date": incorporation_date,
+        "publish_ready": publish_ready,
         "fin_rows": fin_rows,
         "gate_failures": effective_failures,
         "completeness": completeness,
@@ -165,8 +178,11 @@ def ingest_country_to_supabase(country_code: str, limit: int = 25, max_workers: 
                     "lei": cand.lei,
                     "name": cand.company_name,
                     "currency": market.currency,
+                    "incorporation_date": res["incorporation_date"],
+                    "entity_status": res["entity_status"],
                     "history_status": comp.status,
                     "validation_status": "VERIFIED",
+                    "publish_ready": res["publish_ready"],
                 }], on_conflict="country_code,ticker")
                 sb.upsert_rows("financials", res["fin_rows"], on_conflict="country_code,ticker,period_label")
                 sb.upsert_rows("filings_log", [{
@@ -253,7 +269,6 @@ def ingest_pdf_backfill_to_supabase(pdf_path: str, country_code: str, ticker: st
 
 
 def run_self_test() -> None:
-    # 1. Verify filings.xbrl.org JSON:API index parser
     mock_index = {
         "data": [{
             "id": "filing_pt_edp_2025",
@@ -273,20 +288,18 @@ def run_self_test() -> None:
     cands = parse_filings_index_payload(mock_index, "PT")
     assert len(cands) == 1 and cands[0].company_name.startswith("EDP")
 
-    # 2. Verify xBRL-JSON parser + BGN->EUR conversion
     mock_xbrl_json = {
         "facts": {
-            "f1": {"value": 293000000.0, "dimensions": {"concept": "ifrs-full:Revenue", "period": "2025-01-01/2025-12-31", "unit": "iso4217:BGN"}},
-            "f2": {"value": 49100000.0, "dimensions": {"concept": "ifrs-full:ProfitLoss", "period": "2025-01-01/2025-12-31", "unit": "iso4217:BGN"}},
-            "f3": {"value": 270000000.0, "dimensions": {"concept": "ifrs-full:Assets", "period": "2025-12-31", "unit": "iso4217:BGN"}},
-            "f4": {"value": 219000000.0, "dimensions": {"concept": "ifrs-full:Equity", "period": "2025-12-31", "unit": "iso4217:BGN"}},
+            "f1": {"value": 293000000.0, "dimensions": {"concept": "ifrs-full:Revenue", "period": "2025-01-01T00:00:00/2026-01-01T00:00:00", "unit": "iso4217:BGN"}},
+            "f2": {"value": 49100000.0, "dimensions": {"concept": "ifrs-full:ProfitLoss", "period": "2025-01-01T00:00:00/2026-01-01T00:00:00", "unit": "iso4217:BGN"}},
+            "f3": {"value": 270000000.0, "dimensions": {"concept": "ifrs-full:Assets", "period": "2025-12-31T00:00:00", "unit": "iso4217:BGN", "ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis": "ifrs-full:ConsolidatedMember"}},
+            "f4": {"value": 219000000.0, "dimensions": {"concept": "ifrs-full:Equity", "period": "2025-12-31T00:00:00", "unit": "iso4217:BGN"}},
         }
     }
     periods = parse_xbrl_json(mock_xbrl_json, target_currency="EUR")
     assert len(periods) == 1
     assert abs(periods[0].facts["revenue"] / 1_000_000.0 - 149.81) < 0.05
 
-    # 3. Verify Phase 0: Company Age & History Completeness
     young_ok = evaluate_history_completeness(ipo_year=2023, collected_fiscal_years=[2023, 2024, 2025], target_end_year=2025)
     assert young_ok.status == "COMPLETE_YOUNG"
     old_missing = evaluate_history_completeness(ipo_year=2013, collected_fiscal_years=[2021, 2022, 2023, 2024, 2025], target_end_year=2025)
@@ -294,7 +307,12 @@ def run_self_test() -> None:
     gap_bad = evaluate_history_completeness(ipo_year=2020, collected_fiscal_years=[2020, 2021, 2023, 2024, 2025], target_end_year=2025)
     assert gap_bad.status == "GAP_DETECTED" and gap_bad.gap_years == [2022]
 
-    # 4. Verify Phase 1: Accounting Identity, Scale Anomaly, Currency Lock & Price Guard
+    bad_cent = validate_filing_batch({"total_assets": 100.00, "equity": 60.00, "total_liabilities": 39.98, "revenue": 50.0}, "EUR", "EUR")
+    assert not bad_cent.passed and "BALANCE_SHEET_MISMATCH" in bad_cent.errors[0]
+    bad_conflict = validate_filing_batch({"total_assets": 100.0, "equity": 60.0, "revenue": 50.0}, "EUR", "EUR", existing_same_period={"revenue": 50.05})
+    assert not bad_conflict.passed and "CONFLICT_CROSS_FILING" in bad_conflict.errors[0]
+    assert not evaluate_publish_readiness("ACTIVE", "INCOMPLETE_BACKFILL", "VERIFIED")
+    assert evaluate_publish_readiness("ACTIVE", "COMPLETE_YOUNG", "VERIFIED")
     bad_bs = validate_filing_batch({"total_assets": 100.0, "equity": 40.0, "total_liabilities": 30.0, "revenue": 50.0}, "EUR", "EUR")
     assert not bad_bs.passed and "BALANCE_SHEET_MISMATCH" in bad_bs.errors[0]
     bad_scale = validate_filing_batch(
@@ -307,7 +325,6 @@ def run_self_test() -> None:
     bad_px = validate_eod_price(close_price=2.0, prev_close=10.0, price_date=date(2025, 12, 12), reference_date=date(2025, 12, 12))
     assert not bad_px.passed and "PRICE_SPIKE_GUARD" in bad_px.errors[0]
 
-    # 5. Verify Pre-2020 PDF Extractor + Phase 1 Gate
     with tempfile.TemporaryDirectory() as tmp:
         from reportlab.lib.pagesizes import letter
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Table
@@ -335,7 +352,6 @@ def run_self_test() -> None:
         gate_ok = validate_filing_batch(pdf_periods[1].facts_millions, "EUR", "EUR", prior_facts=pdf_periods[0].facts_millions)
         assert gate_ok.passed
 
-        # 6. Verify SQLite + Ratios + JSON + Sitemap export
         db_path = os.path.join(tmp, "screener.db")
         conn = init_db(db_path)
         upsert_company(conn, "PT", "EDP", "EDP - Energias de Portugal", "EUR", 4184.0)
