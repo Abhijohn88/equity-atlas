@@ -1,0 +1,35 @@
+name: Screener Ratios & 15-Min Delayed Price Sync
+
+on:
+  schedule:
+    - cron: "*/15 7-17 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      countries:
+        description: "Comma-separated country codes (PT,BE,HR,RO)"
+        required: true
+        default: "PT,BE,HR,RO"
+
+jobs:
+  screener-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run Screener sync self-tests
+        run: python3 screener_sync.py --mode test
+
+      - name: Sync 15-min delayed prices & Screener.in ratios to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python3 screener_sync.py \
+            --mode sync \
+            --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}"
