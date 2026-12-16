@@ -66,7 +66,7 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict], watchlist_b
     gate_failures: List[str] = []
 
     for p in sorted(periods, key=lambda x: x.end_date):
-        if len(p.facts) < 2 and "total_assets" not in p.facts:
+        if "total_assets" not in p.facts:
             continue
         facts_exact = {k: round(v, 2) for k, v in p.facts.items()}
         facts_m = {
