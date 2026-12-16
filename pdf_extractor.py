@@ -277,7 +277,38 @@ def _extract_from_ocr_words(words: List[dict]) -> Dict[int, Dict[str, float]]:
             extracted.setdefault(nearest_fy, {}).setdefault(canon, val)
     return extracted
 
+def _extract_from_page_lines(page_text: str) -> Dict[int, Dict[str, float]]:
+    """Fallback line-by-line parser for borderless digital PDF financial tables."""
+    lines = [ln.strip() for ln in (page_text or "").splitlines() if ln.strip()]
+    year_seq: List[int] = []
+    start_idx = 0
+    for idx, ln in enumerate(lines[:25]):
+        yrs = [int(y) for y in re.findall(r"\b(20\d{2})\b", ln)]
+        if len(yrs) >= 2:
+            year_seq = yrs
+            start_idx = idx + 1
+            break
+    if not year_seq:
+        return {}
 
+    extracted: Dict[int, Dict[str, float]] = {}
+    for ln in lines[start_idx:]:
+        m = re.match(r"^([A-Za-zÀ-ÿ\s\-\/,()'.&]+?)\s+([\d.,()\-\s]+)$", ln)
+        if not m:
+            continue
+        label, nums_part = m.group(1), m.group(2)
+        canon = _match_canonical_key(label)
+        if not canon:
+            continue
+        tokens = re.findall(r"\(?-?\d[\d.,]*\)?", nums_part)
+        if len(tokens) < len(year_seq):
+            continue
+        for fy, tok in zip(year_seq, tokens[-len(year_seq):]):
+            num = parse_number(tok)
+            if num is not None:
+                extracted.setdefault(fy, {}).setdefault(canon, num)
+    return extracted
+    
 def extract_financials_from_pdf(
     pdf_path: str,
     default_currency: str = "EUR",
@@ -305,7 +336,7 @@ def extract_financials_from_pdf(
                 if detected_ccy != target_currency and target_currency == "EUR" and detected_ccy in FIXED_FX_TO_EUR:
                     fx_div = FIXED_FX_TO_EUR[detected_ccy]
 
-                tables = page.extract_tables() or page.extract_tables({"vertical_strategy": "text", "horizontal_strategy": "text"}) or []
+                tables = (page.extract_tables() or []) + (page.extract_tables({"vertical_strategy": "text", "horizontal_strategy": "text"}) or [])
                 for tbl in tables:
                     if not tbl or len(tbl) < 2:
                         continue
@@ -339,7 +370,10 @@ def extract_financials_from_pdf(
                                 continue
                             val_exact = round((num * unit_mult) / fx_div, 2)
                             by_year_exact.setdefault(fy, {}).setdefault(canon, val_exact)
-
+                for fy, line_map in _extract_from_page_lines(txt).items():
+                    for canon, num in line_map.items():
+                        val_exact = round((num * unit_mult) / fx_div, 2)
+                        by_year_exact.setdefault(fy, {}).setdefault(canon, val_exact)
         # Stage 2: OCR fallback for scanned/image-only PDFs (or pages with no text layer)
         if text_pages == 0 and enable_ocr:
             if not _ocr_available():
