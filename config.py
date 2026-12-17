@@ -120,9 +120,32 @@ IFRS_TAG_MAP: Dict[str, List[str]] = {
         "ifrs-full:Equity",
         "ifrs-full:EquityAttributableToOwnersOfParent",
     ],
+    "total_liabilities": [
+        "ifrs-full:Liabilities",
+    ],
+    "noncurrent_liabilities": [
+        "ifrs-full:NoncurrentLiabilities",
+    ],
+    "current_liabilities": [
+        "ifrs-full:CurrentLiabilities",
+    ],
+    "noncurrent_borrowings": [
+        "ifrs-full:NoncurrentBorrowings",
+        "ifrs-full:NoncurrentPortionOfNoncurrentBorrowings",
+    ],
+    "current_borrowings": [
+        "ifrs-full:CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
+        "ifrs-full:CurrentBorrowings",
+    ],
+    "lease_liabilities": [
+        "ifrs-full:LeaseLiabilities",
+        "ifrs-full:NoncurrentLeaseLiabilities",
+    ],
     "borrowings": [
         "ifrs-full:Borrowings",
         "ifrs-full:NoncurrentBorrowings",
+        "ifrs-full:CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
+        "ifrs-full:DebtSecuritiesIssued",
     ],
     "cash": [
         "ifrs-full:CashAndCashEquivalents",
