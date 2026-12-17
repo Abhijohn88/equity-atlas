@@ -127,6 +127,13 @@ def build_screener_record(
 
     ebit = float(latest_facts.get("operating_profit") or 0.0)
     int_exp = abs(float(latest_facts.get("interest_expense") or 0.0))
+    if quote is None or not price or price <= 0:
+        for pk in ("price", "mcap", "pe", "pb", "ev", "ev_ebitda", "high_52w", "low_52w", "dma_50", "dma_200", "div_yield", "peg"):
+            if pk in ratios:
+                ratios[pk] = None
+        ratios["price_available"] = False
+    else:
+        ratios["price_available"] = True
     ratios.update({
         "yahoo_symbol": yahoo_symbol,
         "currency": quote.currency if quote else latest.get("currency", "EUR"),
