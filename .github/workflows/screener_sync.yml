@@ -1,4 +1,4 @@
-name: Screener Ratios & 15-Min Delayed Price Sync
+name: Screener Ratios, Pre-Deploy Validation & Static Site Build
 
 on:
   schedule:
@@ -22,14 +22,35 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run Screener sync self-tests
+      - name: Run Data Structuring self-tests
         run: python3 screener_sync.py --mode test
 
-      - name: Sync 15-min delayed prices & Screener.in ratios to Supabase
+      - name: Structure Screener.in ratios, flip publish_ready & export website JSON
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python3 screener_sync.py \
             --mode sync \
-            --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}"
+            --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}" \
+            --export-dir web_data
+
+      - name: Pre-deploy audit of website-ready JSON bundle
+        run: python3 validate_web_data.py --export-dir web_data
+
+      - name: Build SEO-ready static HTML site (Cloudflare Pages bundle)
+        run: python3 build_static_site.py --data-dir web_data --out-dir site_dist
+
+      - name: Upload website-ready structured JSON bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-ready-data
+          path: web_data/
+          retention-days: 7
+
+      - name: Upload SEO-ready static HTML site artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: equity-atlas-static-site
+          path: site_dist/
+          retention-days: 7
