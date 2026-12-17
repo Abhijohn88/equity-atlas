@@ -94,6 +94,18 @@ def fetch_filings_index(country_code: str, page_size: int = 50) -> List[FilingCa
     payload = json.loads(raw.decode("utf-8"))
     return parse_filings_index_payload(payload, country_code)
 
+def fetch_filings_by_lei(lei: str, country_code: str, page_size: int = 20) -> List[FilingCandidate]:
+    """Query ALL available ESEF filings for a single LEI on filings.xbrl.org (oldest through newest)."""
+    url = (
+        f"{FILINGS_XBRL_API}"
+        f"?filter[entity.identifier]={lei.upper()}"
+        f"&include=entity"
+        f"&page[size]={page_size}"
+        f"&sort=-period_end"
+    )
+    raw = _http_get_bytes(url, timeout=45, retries=3)
+    payload = json.loads(raw.decode("utf-8"))
+    return parse_filings_index_payload(payload, country_code)
 
 def download_and_parse_candidate(candidate: FilingCandidate, target_currency: str = "EUR") -> List[ParsedPeriod]:
     """Prefer lightweight xBRL-JSON; fall back to ESEF .zip package if needed."""
