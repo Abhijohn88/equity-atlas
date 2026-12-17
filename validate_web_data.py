@@ -36,6 +36,8 @@ def validate_web_bundle(export_dir: str) -> Dict[str, Any]:
         errors.append("NaN or Infinity detected in screener_index.json")
 
     companies = index_doc.get("companies") or []
+    if not companies:
+        errors.append("Empty website blocked: published_count is 0 (at least 1 publish_ready company required).")
     seen_keys = set()
 
     for entry in companies:
