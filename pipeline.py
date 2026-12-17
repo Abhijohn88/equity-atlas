@@ -17,7 +17,10 @@ from config import PHASE1_MARKETS
 from downloaders import download_and_parse_candidate, fetch_filings_index, parse_filings_index_payload
 from esef_parser import parse_xbrl_json
 from gleif_client import fetch_gleif_entity
-from pdf_extractor import extract_financials_from_pdf
+try:
+    from pdf_extractor import extract_financials_from_pdf
+except ImportError:
+    extract_financials_from_pdf = None
 from ratio_engine import compute_screener_ratios, validate_accounting_identities
 from storage import export_company_json, generate_sitemap, init_db, upsert_company, upsert_periods, upsert_ratios
 from supabase_client import SupabaseClient
