@@ -1,0 +1,46 @@
+name: Authoritative Data Audit & Validation Summary
+
+on:
+  workflow_dispatch:
+    inputs:
+      countries:
+        description: "Comma-separated country codes (PT,BE,HR,RO)"
+        required: true
+        default: "PT,BE,HR,RO"
+      target_end_year:
+        description: "Target latest fiscal year"
+        required: true
+        default: "2025"
+
+jobs:
+  data-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run data audit self-tests
+        run: python3 data_audit.py --mode test
+
+      - name: Run read-only Supabase data audit & build validation summary
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python3 data_audit.py \
+            --mode audit \
+            --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}" \
+            --target-end-year "${{ github.event.inputs.target_end_year || '2025' }}" \
+            --out-dir audit_report
+
+      - name: Upload authoritative validation_summary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-summary
+          path: audit_report/
+          retention-days: 30
