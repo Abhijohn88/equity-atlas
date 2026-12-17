@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
+from decimal import Decimal
 import json
 import os
 import re
@@ -73,12 +74,14 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict], watchlist_b
             k: (round(v, 2) if k == "eps" else round(v / 1_000_000.0, 2))
             for k, v in facts_exact.items()
         }
+        declared_tol = Decimal(str(getattr(p, "rounding_unit", 0.01) or 0.01))
         gate = validate_filing_batch(
             facts_exact,
             filing_currency=market.currency,
             expected_currency=market.currency,
             prior_facts=prior_exact,
             intra_filing_conflicts=getattr(p, "conflicts", None),
+            declared_rounding_unit=declared_tol,
         )
         if not gate.passed:
             keys_str = ",".join(sorted(p.facts.keys()))
