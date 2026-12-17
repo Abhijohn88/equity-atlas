@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 import json
+import math
 import os
 from typing import Any, Dict, List, Optional
 
@@ -99,6 +100,8 @@ def build_screener_record(
     latest_facts = dict(latest.get("facts_json") or {})
     shares_m = _derive_shares_millions(latest_facts, fallback_shares=fallback_shares)
 
+    if quote is not None and (not math.isfinite(quote.price) or quote.price <= 0):
+        quote = None
     price = quote.price if quote else 0.0
     high_52w = quote.high_52w if quote else 0.0
     low_52w = quote.low_52w if quote else 0.0
@@ -116,6 +119,11 @@ def build_screener_record(
         low_52w=low_52w,
         sales_5y_ago=float(sales_5y_ago) if sales_5y_ago is not None else None,
     )
+
+    # The legacy ratio engine expects numeric inputs; never expose its zero sentinel.
+    if quote is None:
+        for key in ("price", "mcap", "pe", "pb", "ps", "evebitda", "divyld", "high_52w", "low_52w"):
+            ratios[key] = None
 
     ebit = float(latest_facts.get("operating_profit") or 0.0)
     int_exp = abs(float(latest_facts.get("interest_expense") or 0.0))
@@ -179,6 +187,10 @@ def export_website_bundle(
 ) -> Dict[str, int]:
     """Write ready-to-website JSON files (screener_index.json, per-company JSON, sitemap.xml)."""
     os.makedirs(export_dir, exist_ok=True)
+    # Remove stale company exports from previous runs without touching other files.
+    from pathlib import Path
+    for old in (Path(export_dir) / "companies").glob("*/*.json"):
+        old.unlink()
     published_index: List[Dict[str, Any]] = []
     sitemap_urls: List[str] = [f"{base_url}/"]
 
@@ -188,6 +200,8 @@ def export_website_bundle(
         cc = comp["country_code"]
         tkr = comp["ticker"]
 
+        if comp.get("publish_ready") is not True:
+            continue
         c_dir = os.path.join(export_dir, "companies", cc.lower())
         os.makedirs(c_dir, exist_ok=True)
         with open(os.path.join(c_dir, f"{tkr}.json"), "w", encoding="utf-8") as f:
@@ -416,6 +430,13 @@ def run_self_test() -> None:
         assert os.path.exists(os.path.join(tmp, "screener_index.json"))
         assert os.path.exists(os.path.join(tmp, "companies", "pt", "EDP.json"))
         assert os.path.exists(os.path.join(tmp, "sitemap.xml"))
+    missing = build_screener_record("PT", "EDP", "EDP.LS", fin_rows, None)["ratios_json"]
+    assert all(missing[k] is None for k in ("price", "mcap", "pe", "pb", "ps", "evebitda", "divyld", "high_52w", "low_52w"))
+    with tempfile.TemporaryDirectory() as tmp:
+        export_website_bundle(tmp, [payload])
+        payload["company"]["publish_ready"] = False
+        assert export_website_bundle(tmp, [payload])["publish_ready"] == 0
+        assert not os.path.exists(os.path.join(tmp, "companies", "pt", "EDP.json"))
     print("SCREENER SYNC TESTS PASSED")
 
 
