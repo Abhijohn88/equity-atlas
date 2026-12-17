@@ -1,0 +1,54 @@
+name: By-LEI Historical ESEF Backfill & Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      countries:
+        description: "Comma-separated country codes (PT,BE,HR,RO)"
+        required: true
+        default: "PT,BE,HR,RO"
+      force:
+        description: "Re-process already logged filings"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  lei-backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install lxml
+
+      - name: Run self-test
+        run: python3 lei_esef_backfill.py --mode test
+
+      - name: Pull all historical ESEF filings by LEI & build benchmark summary
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 lei_esef_backfill.py \
+            --mode run \
+            --countries "${{ github.event.inputs.countries || 'PT,BE,HR,RO' }}" \
+            $FORCE_FLAG \
+            --out-dir lei_benchmark
+
+      - name: Upload ESEF benchmark summary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esef-benchmark-summary
+          path: lei_benchmark/
+          retention-days: 30
