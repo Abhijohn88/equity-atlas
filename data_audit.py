@@ -332,7 +332,7 @@ def main() -> None:
     codes = [c.strip().upper() for c in args.countries.split(",") if c.strip()]
     companies_rows = _fetch_all(sb, "companies", "country_code,ticker,entity_status,history_status,validation_status,publish_ready")
     financials_rows = _fetch_all(sb, "financials", "country_code,ticker,end_date")
-    quarantine_rows = _fetch_all(sb, "quarantine_queue", "country_code,ticker,reason")
+    quarantine_rows = _fetch_all(sb, "quarantine_queue", "country_code,ticker,reasons")
 
     summary = build_audit_summary(
         watchlist_markets=wl,
