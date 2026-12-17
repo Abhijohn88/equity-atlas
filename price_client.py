@@ -41,9 +41,11 @@ def parse_yahoo_chart_payload(payload: dict, yahoo_symbol: str) -> Optional[Quot
         return None
     price_f = float(price)
 
-    prev_close = meta.get("chartPreviousClose") or meta.get("previousClose")
-    if prev_close is None and len(closes) >= 2:
+    # Use previous trading day's close (chartPreviousClose on range=1y is 1 year ago!).
+    if len(closes) >= 2:
         prev_close = closes[-2]
+    else:
+        prev_close = meta.get("previousClose") or meta.get("regularMarketPreviousClose")
     prev_f = float(prev_close) if prev_close is not None else None
 
     high_52w = float(meta.get("fiftyTwoWeekHigh") or (max(closes) if closes else price_f))
