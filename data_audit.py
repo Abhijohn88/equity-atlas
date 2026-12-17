@@ -58,7 +58,9 @@ def classify_company_age_vs_data(
     min_launch = max(ipo_year, 2020)
     recent_years = [y for y in years_in_window if y >= min_launch]
     recent_has_gap = any((recent_years[i] - recent_years[i - 1]) > 1 for i in range(1, len(recent_years))) if len(recent_years) >= 2 else False
-    verified_2020_plus_no_gap = bool(recent_years) and not recent_has_gap and not res.gap_years
+    starts_at_launch = bool(recent_years) and recent_years[0] == min_launch
+    reaches_recent = bool(recent_years) and recent_years[-1] >= (target_end_year - 1)
+    verified_2020_plus_no_gap = starts_at_launch and reaches_recent and not recent_has_gap and not res.gap_years
 
     years_range = f"{min(unique_years)}–{max(unique_years)}" if len(unique_years) > 1 else str(unique_years[0])
     audit_status = res.status
@@ -304,6 +306,10 @@ def run_self_test() -> None:
     assert fs["age_data_exact_match"] == 2
     assert fs["verified_2020_plus_continuous_pending_pre2020"] == 1
     assert fs["no_financials"] == 1
+    podr = classify_company_age_vs_data(1998, [2023, 2024], target_end_year=2025)
+    assert podr["verified_2020_plus_no_gap"] is False and podr["audit_status"] == "INCOMPLETE_BACKFILL", podr
+    snp = classify_company_age_vs_data(2001, [2020, 2021, 2022], target_end_year=2025)
+    assert snp["verified_2020_plus_no_gap"] is False and snp["audit_status"] == "INCOMPLETE_BACKFILL", snp
     md = render_markdown_summary(summary)
     assert "Age vs. data collected — EXACT match" in md
     print("DATA AUDIT TESTS PASSED")
