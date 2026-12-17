@@ -1,4 +1,4 @@
-"""Strict Phase 0 (Existence & History Completeness) + Phase 1 (Cent-Exact Math, Conflict & Price) gates."""
+"""Strict Phase 0 (Existence & History Completeness) + Phase 1 (IFRS 5 Math, Rounding Precision, Conflict & Price) gates."""
 
 from dataclasses import dataclass, field
 from datetime import date
@@ -6,9 +6,16 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 
+LAUNCH_ELIGIBLE_HISTORY_STATUSES = {
+    "COMPLETE_FULL",
+    "COMPLETE_YOUNG",
+    "VERIFIED_AVAILABLE_2020_PLUS",
+}
+
+
 @dataclass
 class HistoryCompletenessResult:
-    status: str  # COMPLETE_FULL | COMPLETE_YOUNG | INCOMPLETE_BACKFILL | GAP_DETECTED
+    status: str  # COMPLETE_FULL | COMPLETE_YOUNG | VERIFIED_AVAILABLE_2020_PLUS | INCOMPLETE_BACKFILL | GAP_DETECTED
     expected_years: int
     collected_years: int
     missing_years: List[int] = field(default_factory=list)
@@ -33,8 +40,9 @@ def evaluate_history_completeness(
     collected_fiscal_years: List[int],
     target_end_year: int = 2025,
     window_years: int = 10,
+    launch_min_start_year: int = 2020,
 ) -> HistoryCompletenessResult:
-    """Phase 0 Gate: Distinguish a young company from an older company missing historical filings."""
+    """Phase 0 Gate: Distinguish full 10Y history, young issuers, verified 2020+ launch-ready history, and gaps."""
     unique_years = sorted(set(y for y in collected_fiscal_years if y <= target_end_year))
     if not ipo_year:
         ipo_year = target_end_year - window_years + 1
@@ -63,26 +71,43 @@ def evaluate_history_completeness(
             message=f"Internal fiscal year gap(s): {gaps}. Multi-year CAGR blocked.",
         )
 
-    if missing:
+    if not missing:
+        status = "COMPLETE_YOUNG" if is_young else "COMPLETE_FULL"
+        msg = (
+            f"Young issuer ({len(collected_in_window)}/{expected_count} years since {ipo_year} IPO)."
+            if is_young
+            else f"Full {expected_count}/{expected_count} year history verified."
+        )
         return HistoryCompletenessResult(
-            status="INCOMPLETE_BACKFILL",
+            status=status,
             expected_years=expected_count,
             collected_years=len(collected_in_window),
-            missing_years=missing,
-            message=f"Collected {len(collected_in_window)}/{expected_count} expected years; backfill needed for {missing}.",
+            message=msg,
         )
 
-    status = "COMPLETE_YOUNG" if is_young else "COMPLETE_FULL"
-    msg = (
-        f"Young issuer ({len(collected_in_window)}/{expected_count} years since {ipo_year} IPO)."
-        if is_young
-        else f"Full {expected_count}/{expected_count} year history verified."
-    )
+    # Launch-ready tier: continuous verified history from 2020 onwards (or IPO year if later)
+    # while pre-2020 PDF/OCR backfill continues in parallel.
+    collected_2020_plus = [y for y in collected_in_window if y >= max(ipo_year, launch_min_start_year)]
+    if collected_2020_plus and len(missing) > 0:
+        has_only_pre_2020_missing = all(y < launch_min_start_year for y in missing)
+        if has_only_pre_2020_missing:
+            return HistoryCompletenessResult(
+                status="VERIFIED_AVAILABLE_2020_PLUS",
+                expected_years=expected_count,
+                collected_years=len(collected_in_window),
+                missing_years=missing,
+                message=(
+                    f"Verified continuous {min(collected_2020_plus)}-{max(collected_2020_plus)} ESEF history "
+                    f"({len(collected_in_window)}/{expected_count} years); pre-2020 backfill pending for {missing}."
+                ),
+            )
+
     return HistoryCompletenessResult(
-        status=status,
+        status="INCOMPLETE_BACKFILL",
         expected_years=expected_count,
         collected_years=len(collected_in_window),
-        message=msg,
+        missing_years=missing,
+        message=f"Collected {len(collected_in_window)}/{expected_count} expected years; backfill needed for {missing}.",
     )
 
 
@@ -92,7 +117,7 @@ def detect_fact_conflicts(
     intra_filing_conflicts: Optional[Dict[str, List[float]]] = None,
     cent_tolerance: Decimal = Decimal("0.01"),
 ) -> List[str]:
-    """Zero-conflict policy: if two sources or tags disagree by > 1 cent, the data is invalid."""
+    """Zero-conflict policy: if two sources or tags disagree beyond filing precision tolerance, flag conflict."""
     errors: List[str] = []
     if intra_filing_conflicts:
         for key, vals in intra_filing_conflicts.items():
@@ -119,23 +144,31 @@ def validate_filing_batch(
     existing_same_period: Optional[Dict[str, float]] = None,
     intra_filing_conflicts: Optional[Dict[str, List[float]]] = None,
     cent_tolerance: Decimal = Decimal("0.01"),
+    declared_rounding_unit: Decimal = Decimal("0"),
 ) -> ValidationGateResult:
-    """Phase 1 Gate: Cent-exact accounting identities, zero-conflict check, scale guard, and currency lock."""
+    """Phase 1 Gate: IFRS 5 accounting identities, filing-declared rounding precision, conflict check, and currency lock."""
     errors: List[str] = []
     warnings: List[str] = []
 
+    # Account for filing-declared rounding (e.g., thousands rounding allows up to 1.0 unit per term = 1000 EUR).
+    # Defaults strictly to 0.01 (cent-exact) when no coarser unit is declared.
+    effective_tol = max(cent_tolerance, declared_rounding_unit)
+
+    # 1. Zero-Conflict Gate
     errors.extend(
         detect_fact_conflicts(
             facts_exact,
             existing_exact=existing_same_period,
             intra_filing_conflicts=intra_filing_conflicts,
-            cent_tolerance=cent_tolerance,
+            cent_tolerance=effective_tol,
         )
     )
 
+    # 2. Strict Currency Lock
     if filing_currency.upper() != expected_currency.upper():
         errors.append(f"CURRENCY_MISMATCH: got {filing_currency}, expected {expected_currency}")
 
+    # 3. Core non-null / positive assets
     assets = _d(facts_exact.get("total_assets", 0.0))
     equity = _d(facts_exact.get("equity", 0.0))
     liabilities_raw = facts_exact.get("total_liabilities")
@@ -144,23 +177,38 @@ def validate_filing_batch(
     if assets <= Decimal("0"):
         errors.append(f"INVALID_ASSETS: total_assets={assets}")
 
+    # 4. Balance Sheet Identity: Assets == Equity + Liabilities (within effective precision tolerance)
     if liabilities_raw is not None and assets > Decimal("0"):
         rhs = equity + _d(liabilities_raw)
         diff = abs(assets - rhs)
-        if diff > cent_tolerance:
+        if diff > effective_tol:
             errors.append(
-                f"BALANCE_SHEET_MISMATCH: assets={assets:.2f} vs equity+liab={rhs:.2f} (diff={diff:.2f})"
+                f"BALANCE_SHEET_MISMATCH: assets={assets:.2f} vs equity+liab={rhs:.2f} (diff={diff:.2f}, tol={effective_tol:.2f})"
             )
-    elif assets > Decimal("0") and equity > assets + cent_tolerance:
+    elif assets > Decimal("0") and equity > assets + effective_tol:
         errors.append(f"EQUITY_EXCEEDS_ASSETS: equity={equity:.2f} > assets={assets:.2f}")
 
-    if all(k in facts_exact for k in ("pbt", "tax_expense", "net_profit")):
+    # 5. Income Statement Identity (IFRS 5 aware):
+    # If discontinued operations are reported: continuing_profit + discontinued_operations == net_profit
+    # Otherwise fallback to PBT - Tax == Net Profit (or PBT + Tax == Net Profit for signed tax reporting).
+    if all(k in facts_exact for k in ("continuing_profit", "discontinued_operations", "net_profit")):
+        cont_p = _d(facts_exact["continuing_profit"])
+        disc_p = _d(facts_exact["discontinued_operations"])
+        net_p = _d(facts_exact["net_profit"])
+        if abs((cont_p + disc_p) - net_p) > effective_tol:
+            errors.append(
+                f"IFRS5_INCOME_IDENTITY_MISMATCH: cont={cont_p:.2f}, disc={disc_p:.2f}, net={net_p:.2f}"
+            )
+        else:
+            warnings.append("IFRS5_DISCONTINUED_OPS_RECONCILED")
+    elif all(k in facts_exact for k in ("pbt", "tax_expense", "net_profit")):
         pbt = _d(facts_exact["pbt"])
         tax = _d(facts_exact["tax_expense"])
         net_p = _d(facts_exact["net_profit"])
-        if abs((pbt - tax) - net_p) > cent_tolerance and abs((pbt + tax) - net_p) > cent_tolerance:
+        if abs((pbt - tax) - net_p) > effective_tol and abs((pbt + tax) - net_p) > effective_tol:
             errors.append(f"INCOME_IDENTITY_MISMATCH: pbt={pbt:.2f}, tax={tax:.2f}, net={net_p:.2f}")
 
+    # 6. Scale Anomaly Guard (catches 1,000x unit/scale bugs against prior verified period)
     if prior_facts:
         for key in ("revenue", "total_assets"):
             curr_val = abs(facts_exact.get(key, 0.0))
@@ -188,10 +236,10 @@ def evaluate_publish_readiness(
     history_status: str,
     validation_status: str,
 ) -> bool:
-    """Strict Website Gate: only publish ACTIVE companies with COMPLETE history and VERIFIED cent-exact math."""
+    """Website Gate: publish ACTIVE companies with VERIFIED math and launch-eligible history (full, young, or verified 2020+)."""
     return (
         entity_status.upper() == "ACTIVE"
-        and history_status in {"COMPLETE_FULL", "COMPLETE_YOUNG"}
+        and history_status in LAUNCH_ELIGIBLE_HISTORY_STATUSES
         and validation_status == "VERIFIED"
     )
 
