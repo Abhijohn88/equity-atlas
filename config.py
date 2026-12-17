@@ -99,6 +99,12 @@ IFRS_TAG_MAP: Dict[str, List[str]] = {
     "tax_expense": [
         "ifrs-full:IncomeTaxExpenseContinuingOperations",
     ],
+    "continuing_profit": [
+        "ifrs-full:ProfitLossFromContinuingOperations",
+    ],
+    "discontinued_operations": [
+        "ifrs-full:ProfitLossFromDiscontinuedOperations",
+    ],
     "net_profit": [
         "ifrs-full:ProfitLoss",
         "ifrs-full:ProfitLossAttributableToOwnersOfParent",
