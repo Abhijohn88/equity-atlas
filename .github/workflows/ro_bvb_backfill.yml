@@ -16,7 +16,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install lxml
+        run: pip install lxml playwright && playwright install chromium
 
       - name: Run self-test
         run: python3 oam_connectors.py --mode test
