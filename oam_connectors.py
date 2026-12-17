@@ -129,6 +129,7 @@ def discover_bvb_annual_filings(
     ticker: str,
     lei: str,
     target_years: Tuple[int, int] = (2020, 2025),
+    pw_page: Any = None,
 ) -> List[BvbFilingDiscovery]:
     """Query BVB public issuer page + NewsItem pages to discover official ESEF ZIPs / PDFs."""
     urls_to_try = [
@@ -136,13 +137,37 @@ def discover_bvb_annual_filings(
         f"{BVB_M_BASE}/FinancialInstruments/Details/FinancialInstrumentsDetails.aspx?s={ticker.lower()}",
     ]
     news_hits: Dict[int, str] = {}
-    for page_url in urls_to_try:
-        try:
-            html = _http_get_bytes(page_url, timeout=30).decode("utf-8", errors="ignore")
-            for yr, n_url in parse_bvb_news_links(html, ticker, target_years=target_years):
-                news_hits.setdefault(yr, n_url)
-        except Exception:
-            continue
+    if pw_page is not None:
+        for page_url in urls_to_try:
+            try:
+                pw_page.goto(page_url, wait_until="networkidle", timeout=30000)
+                pw_page.wait_for_timeout(1500)
+                html = pw_page.content()
+                for yr, n_url in parse_bvb_news_links(html, ticker, target_years=target_years):
+                    news_hits.setdefault(yr, n_url)
+                for tab_name in ("News", "Stiri", "Financials", "Informatii financiare"):
+                    try:
+                        loc = pw_page.locator(
+                            f"a:has-text('{tab_name}'), button:has-text('{tab_name}'), li:has-text('{tab_name}')"
+                        ).first
+                        if loc.count() > 0:
+                            loc.click(timeout=3000)
+                            pw_page.wait_for_timeout(1500)
+                            tab_html = pw_page.content()
+                            for yr, n_url in parse_bvb_news_links(tab_html, ticker, target_years=target_years):
+                                news_hits.setdefault(yr, n_url)
+                    except Exception:
+                        continue
+            except Exception:
+                continue
+    else:
+        for page_url in urls_to_try:
+            try:
+                html = _http_get_bytes(page_url, timeout=30).decode("utf-8", errors="ignore")
+                for yr, n_url in parse_bvb_news_links(html, ticker, target_years=target_years):
+                    news_hits.setdefault(yr, n_url)
+            except Exception:
+                continue
 
     discoveries: List[BvbFilingDiscovery] = []
     for yr, n_url in sorted(news_hits.items()):
@@ -190,6 +215,7 @@ def run_ro_bvb_backfill(out_dir: str = "oam_benchmark") -> Dict[str, Any]:
 
     summary = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "renderer": "urllib",
         "checked": 0,
         "discovered_filings": 0,
         "promoted_zips": 0,
@@ -199,94 +225,125 @@ def run_ro_bvb_backfill(out_dir: str = "oam_benchmark") -> Dict[str, Any]:
         "companies": [],
     }
 
-    for item in ro_list:
-        ticker = item["ticker"].upper()
-        lei = (item.get("lei") or "").upper()
-        ipo_year = int(item.get("ipo_year") or 2016)
-        have_years = existing.get(ticker, set())
-        missing = [y for y in range(max(ipo_year, 2020), 2026) if y not in have_years]
-        if not missing:
-            continue
-
-        summary["checked"] += 1
-        rec: Dict[str, Any] = {
-            "ticker": ticker,
-            "missing_before": missing,
-            "discovered": [],
-            "promoted_years": [],
-            "errors": [],
-        }
+    pw_ctx = None
+    pw_browser = None
+    pw_page = None
+    try:
         try:
-            discoveries = discover_bvb_annual_filings(ticker, lei, target_years=(min(missing), max(missing)))
-        except Exception as exc:
-            summary["errors"] += 1
-            rec["errors"].append(str(exc)[:150])
-            summary["companies"].append(rec)
-            continue
+            from playwright.sync_api import sync_playwright
 
-        for disc in discoveries:
-            if disc.year not in missing:
+            pw_ctx = sync_playwright().start()
+            pw_browser = pw_ctx.chromium.launch(headless=True)
+            pw_page = pw_browser.new_page(user_agent=USER_AGENT)
+            summary["renderer"] = "playwright"
+        except Exception:
+            pw_page = None
+            summary["renderer"] = "urllib"
+
+        for item in ro_list:
+            ticker = item["ticker"].upper()
+            lei = (item.get("lei") or "").upper()
+            ipo_year = int(item.get("ipo_year") or 2016)
+            have_years = existing.get(ticker, set())
+            missing = [y for y in range(max(ipo_year, 2020), 2026) if y not in have_years]
+            if not missing:
                 continue
-            summary["discovered_filings"] += 1
-            rec["discovered"].append({"year": disc.year, "zips": len(disc.esef_zip_urls), "pdfs": len(disc.pdf_urls), "url": disc.best_url})
 
-            if disc.esef_zip_urls:
-                try:
-                    raw_zip = _http_get_bytes(disc.esef_zip_urls[0], timeout=60)
-                    periods = parse_esef_zip(raw_zip, target_currency=market.currency)
-                    if not periods:
-                        rec["errors"].append(f"{disc.year}: empty parse")
-                        continue
-                    v_res = validate_filing_batch(periods)
-                    if not v_res.passed:
-                        summary["quarantined"] += 1
-                        sb.upsert_rows("quarantine_queue", [{
+            summary["checked"] += 1
+            rec: Dict[str, Any] = {
+                "ticker": ticker,
+                "missing_before": missing,
+                "discovered": [],
+                "promoted_years": [],
+                "errors": [],
+            }
+            try:
+                discoveries = discover_bvb_annual_filings(
+                    ticker,
+                    lei,
+                    target_years=(min(missing), max(missing)),
+                    pw_page=pw_page,
+                )
+            except Exception as exc:
+                summary["errors"] += 1
+                rec["errors"].append(str(exc)[:150])
+                summary["companies"].append(rec)
+                continue
+
+            for disc in discoveries:
+                if disc.year not in missing:
+                    continue
+                summary["discovered_filings"] += 1
+                rec["discovered"].append({"year": disc.year, "zips": len(disc.esef_zip_urls), "pdfs": len(disc.pdf_urls), "url": disc.best_url})
+
+                if disc.esef_zip_urls:
+                    try:
+                        raw_zip = _http_get_bytes(disc.esef_zip_urls[0], timeout=60)
+                        periods = parse_esef_zip(raw_zip, target_currency=market.currency)
+                        if not periods:
+                            rec["errors"].append(f"{disc.year}: empty parse")
+                            continue
+                        v_res = validate_filing_batch(periods)
+                        if not v_res.passed:
+                            summary["quarantined"] += 1
+                            sb.upsert_rows("quarantine_queue", [{
+                                "country_code": "RO",
+                                "ticker": ticker,
+                                "filing_id": f"BVB-{ticker}-{disc.year}",
+                                "gate_name": "RO_BVB_ESEF_ZIP",
+                                "reasons": v_res.errors,
+                            }])
+                            continue
+
+                        fin_rows = []
+                        for p in periods:
+                            fin_rows.append({
+                                "country_code": "RO",
+                                "ticker": ticker,
+                                "period_label": p.period_label,
+                                "end_date": p.end_date.isoformat(),
+                                "currency": p.currency,
+                                "facts_json": p.facts_millions,
+                                "raw_facts_exact": p.raw_facts_exact,
+                            })
+                        dedup = {(r["country_code"], r["ticker"], r["period_label"]): r for r in fin_rows}
+                        sb.upsert_rows("financials", list(dedup.values()), on_conflict="country_code,ticker,period_label")
+
+                        all_years = sorted(have_years | {int(p.end_date.year) for p in periods})
+                        comp = evaluate_history_completeness(ipo_year=ipo_year, collected_fiscal_years=all_years)
+                        pub_ready = evaluate_publish_readiness("ACTIVE", comp.status, "VERIFIED")
+                        sb.upsert_rows("companies", [{
                             "country_code": "RO",
                             "ticker": ticker,
-                            "filing_id": f"BVB-{ticker}-{disc.year}",
-                            "gate_name": "RO_BVB_ESEF_ZIP",
-                            "reasons": v_res.errors,
-                        }])
-                        continue
+                            "lei": lei,
+                            "name": item.get("name", ticker),
+                            "currency": market.currency,
+                            "entity_status": "ACTIVE",
+                            "history_status": comp.status,
+                            "validation_status": "VERIFIED",
+                            "publish_ready": pub_ready,
+                        }], on_conflict="country_code,ticker")
+                        have_years.update(int(p.end_date.year) for p in periods)
+                        summary["promoted_zips"] += 1
+                        rec["promoted_years"].append(disc.year)
+                    except Exception as exc:
+                        summary["errors"] += 1
+                        rec["errors"].append(f"{disc.year}: {str(exc)[:150]}")
+                elif disc.pdf_urls:
+                    summary["pdf_candidates_found"] += 1
 
-                    fin_rows = []
-                    for p in periods:
-                        fin_rows.append({
-                            "country_code": "RO",
-                            "ticker": ticker,
-                            "period_label": p.period_label,
-                            "end_date": p.end_date.isoformat(),
-                            "currency": p.currency,
-                            "facts_json": p.facts_millions,
-                            "raw_facts_exact": p.raw_facts_exact,
-                        })
-                    dedup = {(r["country_code"], r["ticker"], r["period_label"]): r for r in fin_rows}
-                    sb.upsert_rows("financials", list(dedup.values()), on_conflict="country_code,ticker,period_label")
-
-                    all_years = sorted(have_years | {int(p.end_date.year) for p in periods})
-                    comp = evaluate_history_completeness(ipo_year=ipo_year, collected_fiscal_years=all_years)
-                    pub_ready = evaluate_publish_readiness("ACTIVE", comp.status, "VERIFIED")
-                    sb.upsert_rows("companies", [{
-                        "country_code": "RO",
-                        "ticker": ticker,
-                        "lei": lei,
-                        "name": item.get("name", ticker),
-                        "currency": market.currency,
-                        "entity_status": "ACTIVE",
-                        "history_status": comp.status,
-                        "validation_status": "VERIFIED",
-                        "publish_ready": pub_ready,
-                    }], on_conflict="country_code,ticker")
-                    have_years.update(int(p.end_date.year) for p in periods)
-                    summary["promoted_zips"] += 1
-                    rec["promoted_years"].append(disc.year)
-                except Exception as exc:
-                    summary["errors"] += 1
-                    rec["errors"].append(f"{disc.year}: {str(exc)[:150]}")
-            elif disc.pdf_urls:
-                summary["pdf_candidates_found"] += 1
-
-        summary["companies"].append(rec)
+            summary["companies"].append(rec)
+    finally:
+        if pw_browser is not None:
+            try:
+                pw_browser.close()
+            except Exception:
+                pass
+        if pw_ctx is not None:
+            try:
+                pw_ctx.stop()
+            except Exception:
+                pass
 
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "ro_bvb_discovery_summary.json"), "w", encoding="utf-8") as f:
