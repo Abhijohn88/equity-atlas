@@ -27,6 +27,9 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python3 ro_multisource_connector.py --mode run --out-dir ro_multisource_report
 
+      - name: Print full RO multi-source report JSON
+        run: cat ro_multisource_report/ro_multisource_report.json
+        
       - name: Upload RO multi-source report artifact
         uses: actions/upload-artifact@v4
         with:
