@@ -1,0 +1,35 @@
+name: RO Multi-Source Official Backfill (ASF + IR + FXO)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ro-multisource:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install lxml
+
+      - name: Run self-test (BVB block, IR discovery, fund/corporate validation)
+        run: python3 ro_multisource_connector.py --mode test
+
+      - name: Collect official RO filings (PE, FP, EL, SNP) without modifying publish_ready
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 ro_multisource_connector.py --mode run --out-dir ro_multisource_report
+
+      - name: Upload RO multi-source report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ro-multisource-report
+          path: ro_multisource_report/
+          retention-days: 30
