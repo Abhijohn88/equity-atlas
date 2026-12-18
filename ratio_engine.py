@@ -58,7 +58,7 @@ def compute_screener_ratios(
     if borrowings_raw is None:
         nc_b = latest_annual.get("noncurrent_borrowings")
         c_b = latest_annual.get("current_borrowings")
-        if nc_b is not None or c_b is not None:
+        if nc_b is not None and c_b is not None:
             borrowings_raw = (nc_b or 0.0) + (c_b or 0.0)
     borrowings = float(borrowings_raw) if borrowings_raw is not None else None
     cash_raw = latest_annual.get("cash")
