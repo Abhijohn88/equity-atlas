@@ -105,6 +105,8 @@ def build_audit_summary(
 
     quarantine_by_company: Dict[tuple, int] = {}
     for q in quarantine_rows:
+        if q.get("resolved", False):
+            continue
         key = (str(q.get("country_code", "")).upper(), str(q.get("ticker", "")).upper())
         quarantine_by_company[key] = quarantine_by_company.get(key, 0) + 1
 
@@ -332,7 +334,7 @@ def main() -> None:
     codes = [c.strip().upper() for c in args.countries.split(",") if c.strip()]
     companies_rows = _fetch_all(sb, "companies", "country_code,ticker,entity_status,history_status,validation_status,publish_ready")
     financials_rows = _fetch_all(sb, "financials", "country_code,ticker,end_date")
-    quarantine_rows = _fetch_all(sb, "quarantine_queue", "country_code,ticker,reasons")
+    quarantine_rows = _fetch_all(sb, "quarantine_queue", "country_code,ticker,reasons,resolved")
 
     summary = build_audit_summary(
         watchlist_markets=wl,
