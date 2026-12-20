@@ -89,7 +89,7 @@ def evaluate_history_completeness(
     # while pre-2020 PDF/OCR backfill continues in parallel.
     collected_2020_plus = [y for y in collected_in_window if y >= max(ipo_year, launch_min_start_year)]
     if collected_2020_plus and len(missing) > 0:
-        has_only_pre_2020_missing = all(y < launch_min_start_year or y == target_end_year for y in missing)
+        has_only_pre_2020_missing = all(y < launch_min_start_year for y in missing)
         if has_only_pre_2020_missing:
             return HistoryCompletenessResult(
                 status="VERIFIED_AVAILABLE_2020_PLUS",
