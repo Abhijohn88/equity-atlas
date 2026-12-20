@@ -47,40 +47,40 @@ def compute_screener_ratios(
 ) -> Dict[str, object]:
     """Compute Screener.in core ratio card values (values in EUR millions except per-share)."""
     mcap = price * shares_millions
-    ttm_rev = ttm.get("revenue") or latest_annual.get("revenue", 0.0)
-    ttm_ebit = ttm.get("operating_profit") or latest_annual.get("operating_profit", 0.0)
-    ttm_dep = ttm.get("depreciation") or latest_annual.get("depreciation", 0.0)
-    ttm_net = ttm.get("net_profit") or latest_annual.get("net_profit", 0.0)
-    ttm_eps = (ttm_net / shares_millions) if shares_millions else latest_annual.get("eps", 0.0)
+    ttm_rev = ttm.get("revenue") if ttm.get("revenue") is not None else latest_annual.get("revenue")
+    ttm_ebit = ttm.get("operating_profit") if ttm.get("operating_profit") is not None else latest_annual.get("operating_profit")
+    ttm_dep = ttm.get("depreciation") if ttm.get("depreciation") is not None else latest_annual.get("depreciation")
+    ttm_net = ttm.get("net_profit") if ttm.get("net_profit") is not None else latest_annual.get("net_profit")
+    ttm_eps = (ttm_net / shares_millions) if (ttm_net is not None and shares_millions) else latest_annual.get("eps")
 
-    equity = latest_annual.get("equity", 0.0)
+    equity = latest_annual.get("equity")
     borrowings_raw = latest_annual.get("borrowings")
     if borrowings_raw is None:
         nc_b = latest_annual.get("noncurrent_borrowings")
         c_b = latest_annual.get("current_borrowings")
         if nc_b is not None and c_b is not None:
-            borrowings_raw = (nc_b or 0.0) + (c_b or 0.0)
+            borrowings_raw = float(nc_b) + float(c_b)
     borrowings = float(borrowings_raw) if borrowings_raw is not None else None
     cash_raw = latest_annual.get("cash")
     cash = float(cash_raw) if cash_raw is not None else None
 
-    bv_per_share = (equity / shares_millions) if shares_millions else 0.0
-    pe = (price / ttm_eps) if ttm_eps and ttm_eps > 0 else None
-    pb = (price / bv_per_share) if bv_per_share > 0 else None
-    ps = (mcap / ttm_rev) if ttm_rev > 0 else None
+    bv_per_share = (equity / shares_millions) if (equity is not None and shares_millions) else None
+    pe = (price / ttm_eps) if (ttm_eps is not None and ttm_eps > 0) else None
+    pb = (price / bv_per_share) if (bv_per_share is not None and bv_per_share > 0) else None
+    ps = (mcap / ttm_rev) if (ttm_rev is not None and ttm_rev > 0) else None
     div_yield = (dividend_per_share / price * 100.0) if price > 0 else 0.0
 
-    # Never default missing borrowings/cash to 0.0 in debt-dependent ratios.
-    capital_employed = (equity + borrowings) if borrowings is not None else None
-    roce = (ttm_ebit / capital_employed * 100.0) if (capital_employed is not None and capital_employed > 0) else None
-    roe = (ttm_net / equity * 100.0) if equity > 0 else None
-    de = (borrowings / equity) if (borrowings is not None and equity > 0) else None
+    # Never default missing inputs to 0.0 in ratios.
+    capital_employed = (equity + borrowings) if (equity is not None and borrowings is not None) else None
+    roce = (ttm_ebit / capital_employed * 100.0) if (ttm_ebit is not None and capital_employed is not None and capital_employed > 0) else None
+    roe = (ttm_net / equity * 100.0) if (ttm_net is not None and equity is not None and equity > 0) else None
+    de = (borrowings / equity) if (borrowings is not None and equity is not None and equity > 0) else None
 
-    ebitda = ttm_ebit + ttm_dep
+    ebitda = (ttm_ebit + ttm_dep) if (ttm_ebit is not None and ttm_dep is not None) else None
     ev = (mcap + borrowings - cash) if (borrowings is not None and cash is not None) else None
-    ev_ebitda = (ev / ebitda) if (ev is not None and ebitda > 0) else None
+    ev_ebitda = (ev / ebitda) if (ev is not None and ebitda is not None and ebitda > 0) else None
     net_cash = (cash - borrowings) if (cash is not None and borrowings is not None) else None
-    cagr_5y = compute_cagr(sales_5y_ago, ttm_rev, 5) if sales_5y_ago else None
+    cagr_5y = compute_cagr(sales_5y_ago, ttm_rev, 5) if (sales_5y_ago is not None and ttm_rev is not None) else None
 
     return {
         "mcap": round(mcap, 1),
@@ -88,7 +88,7 @@ def compute_screener_ratios(
         "high_52w": round(high_52w, 2),
         "low_52w": round(low_52w, 2),
         "pe": round(pe, 1) if pe is not None else None,
-        "bv": round(bv_per_share, 2),
+        "bv": round(bv_per_share, 2) if bv_per_share is not None else None,
         "divyld": round(div_yield, 2),
         "roce": round(roce, 1) if roce is not None else None,
         "roe": round(roe, 1) if roe is not None else None,
@@ -99,6 +99,6 @@ def compute_screener_ratios(
         "ps": round(ps, 2) if ps is not None else None,
         "netcash": round(net_cash, 2) if net_cash is not None else None,
         "cagr5": round(cagr_5y, 1) if cagr_5y is not None else None,
-        "opm_pct": round(ttm_ebit / ttm_rev * 100.0, 1) if ttm_rev > 0 else None,
-        "npm_pct": round(ttm_net / ttm_rev * 100.0, 1) if ttm_rev > 0 else None,
+        "opm_pct": round(ttm_ebit / ttm_rev * 100.0, 1) if (ttm_ebit is not None and ttm_rev is not None and ttm_rev > 0) else None,
+        "npm_pct": round(ttm_net / ttm_rev * 100.0, 1) if (ttm_net is not None and ttm_rev is not None and ttm_rev > 0) else None,
     }
