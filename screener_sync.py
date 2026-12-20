@@ -125,8 +125,10 @@ def build_screener_record(
         for key in ("price", "mcap", "pe", "pb", "ps", "evebitda", "divyld", "high_52w", "low_52w"):
             ratios[key] = None
 
-    ebit = float(latest_facts.get("operating_profit") or 0.0)
-    int_exp = abs(float(latest_facts.get("interest_expense") or 0.0))
+    ebit_raw = latest_facts.get("operating_profit")
+    int_exp_raw = latest_facts.get("interest_expense")
+    ebit = float(ebit_raw) if ebit_raw is not None else None
+    int_exp = abs(float(int_exp_raw)) if int_exp_raw is not None else None
     if quote is None or not price or price <= 0:
         for pk in ("price", "mcap", "pe", "pb", "ev", "ev_ebitda", "high_52w", "low_52w", "dma_50", "dma_200", "div_yield", "peg"):
             if pk in ratios:
@@ -141,7 +143,7 @@ def build_screener_record(
         "dma_50": quote.dma_50 if quote else None,
         "dma_200": quote.dma_200 if quote else None,
         "shares_millions": round(shares_m, 3) if shares_m else None,
-        "interest_coverage": round(ebit / int_exp, 2) if int_exp > 0 and ebit else None,
+        "interest_coverage": round(ebit / int_exp, 2) if (ebit is not None and int_exp is not None and int_exp > 0) else None,
         "sales_cagr_3y": _cagr_for_horizon(ordered, "revenue", 3),
         "sales_cagr_5y": _cagr_for_horizon(ordered, "revenue", 5),
         "sales_cagr_10y": _cagr_for_horizon(ordered, "revenue", 10),
@@ -226,7 +228,7 @@ def export_website_bundle(
                 "pb": ratios.get("pb"),
                 "roe": ratios.get("roe"),
                 "roce": ratios.get("roce"),
-                "de": ratios.get("de"),
+                "de": None,  # Held off export until stored borrowings are audited against filings
                 "sales_cagr_3y": ratios.get("sales_cagr_3y"),
                 "sales_cagr_5y": ratios.get("sales_cagr_5y"),
                 "profit_cagr_3y": ratios.get("profit_cagr_3y"),
@@ -313,7 +315,7 @@ def sync_screener_ratios(countries: List[str], max_workers: int = 8, export_dir:
             str(comp_row.get("validation_status") or "UNVERIFIED"),
         )
 
-        quote = fetch_yahoo_quote(yahoo_sym) if yahoo_sym else None
+        quote = fetch_yahoo_quote(yahoo_sym) if (yahoo_sym and os.environ.get("ENABLE_YAHOO_QUOTES", "").lower() == "true") else None
         if quote:
             gate = validate_eod_price(quote.price, quote.prev_close, quote.price_date, today)
             if not gate.passed:
