@@ -310,7 +310,7 @@ def sync_screener_ratios(countries: List[str], max_workers: int = 8, export_dir:
         pub_ready = evaluate_publish_readiness(
             str(comp_row.get("entity_status") or "UNKNOWN"),
             comp_res.status,
-            str(comp_row.get("validation_status") or "VERIFIED"),
+            str(comp_row.get("validation_status") or "UNVERIFIED"),
         )
 
         quote = fetch_yahoo_quote(yahoo_sym) if yahoo_sym else None
