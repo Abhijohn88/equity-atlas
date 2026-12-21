@@ -222,7 +222,12 @@ def parse_xbrl_json(xbrl_json: Dict[str, Any], target_currency: str = "EUR") -> 
             label, start_dt, norm_end_dt, end_dt, target_currency,
             canonical, rank, val, unit_tol,
         )
-
+    for period in by_period.values():
+        f = period.facts
+        if "net_profit" not in f and "net_profit_owners" in f and "noncontrolling_profit" in f:
+            f["net_profit"] = f["net_profit_owners"] + f["noncontrolling_profit"]
+        if "equity" not in f and "equity_owners" in f and "noncontrolling_equity" in f:
+            f["equity"] = f["equity_owners"] + f["noncontrolling_equity"]
     return sorted(by_period.values(), key=lambda p: p.end_date)
 
 
