@@ -178,6 +178,11 @@ def validate_filing_batch(
         errors.append(f"INVALID_ASSETS: total_assets={assets}")
 
     # 4. Balance Sheet Identity: Assets == Equity + Liabilities (within effective precision tolerance)
+    nci_eq_raw = facts_exact.get("noncontrolling_equity")
+    eq_own_raw = facts_exact.get("equity_owners")
+    if nci_eq_raw is not None and eq_own_raw is not None and abs(equity - _d(eq_own_raw)) <= effective_tol:
+        equity = _d(eq_own_raw) + _d(nci_eq_raw)
+        warnings.append("CONSOLIDATED_EQUITY_RECONCILED_WITH_NCI")
     if liabilities_raw is not None and assets > Decimal("0"):
         rhs = equity + _d(liabilities_raw)
         diff = abs(assets - rhs)
@@ -205,6 +210,11 @@ def validate_filing_batch(
         pbt = _d(facts_exact["pbt"])
         tax = _d(facts_exact["tax_expense"])
         net_p = _d(facts_exact["net_profit"])
+        nci_p_raw = facts_exact.get("noncontrolling_profit")
+        own_p_raw = facts_exact.get("net_profit_owners")
+        if nci_p_raw is not None and own_p_raw is not None and abs(net_p - _d(own_p_raw)) <= effective_tol:
+            net_p = _d(own_p_raw) + _d(nci_p_raw)
+            warnings.append("CONSOLIDATED_NET_PROFIT_RECONCILED_WITH_NCI")
         if abs((pbt - tax) - net_p) > effective_tol and abs((pbt + tax) - net_p) > effective_tol:
             errors.append(f"INCOME_IDENTITY_MISMATCH: pbt={pbt:.2f}, tax={tax:.2f}, net={net_p:.2f}")
 
