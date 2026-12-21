@@ -83,6 +83,7 @@ def _process_company_lei(
             res = _process_candidate(cand, market, wl_tickers, wl_by_lei)
             if res["gate_failures"]:
                 result["quarantined_filings"] += 1
+                print(f"[QUARANTINE] {code}:{ticker} {cand.filing_id} -> {'; '.join(res['gate_failures'][:3])[:240]}")
                 result["quarantine_rows"].append({
                     "country_code": code,
                     "ticker": ticker,
@@ -128,6 +129,7 @@ def _process_company_lei(
             })
         except Exception as exc:
             result["errors"] += 1
+            print(f"[ERROR] {code}:{ticker} {cand.filing_id} -> {str(exc)[:240]}")
             result["filings_log_rows"].append({
                 "filing_id": cand.filing_id,
                 "country_code": code,
