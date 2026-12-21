@@ -55,7 +55,7 @@ def _send_alert_webhook(message: str) -> None:
 
 def _process_candidate(cand, market, watchlist_map: Dict[str, dict], watchlist_by_lei: Optional[Dict[str, dict]] = None) -> dict:
     wl_entry = (watchlist_by_lei or {}).get((cand.lei or "").upper())
-    ticker = wl_entry["ticker"] if wl_entry else _slug_ticker(cand.company_name, cand.lei)
+    ticker = wl_entry["ticker"] if wl_entry else f"UNMAPPED_{((cand.lei or '')[:12] or 'UNKNOWN').upper()}"
     gleif = fetch_gleif_entity(cand.lei)
     entity_status = gleif.entity_status if gleif else "UNKNOWN"
     incorporation_date = gleif.incorporation_date if gleif else None
@@ -105,7 +105,7 @@ def _process_candidate(cand, market, watchlist_map: Dict[str, dict], watchlist_b
                 "source_filing_id": cand.filing_id,
             })
 
-    effective_failures = [] if fin_rows else gate_failures
+    effective_failures = gate_failures
     ipo_year = watchlist_map.get(ticker, {}).get("ipo_year")
     completeness = evaluate_history_completeness(ipo_year=ipo_year, collected_fiscal_years=years_found)
     publish_ready = evaluate_publish_readiness(entity_status, completeness.status, "VERIFIED" if not effective_failures else "QUARANTINED")
