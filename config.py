@@ -98,6 +98,7 @@ IFRS_TAG_MAP: Dict[str, List[str]] = {
     ],
     "tax_expense": [
         "ifrs-full:IncomeTaxExpenseContinuingOperations",
+        "ifrs-full:IncomeTaxExpense",
     ],
     "continuing_profit": [
         "ifrs-full:ProfitLossFromContinuingOperations",
@@ -119,6 +120,18 @@ IFRS_TAG_MAP: Dict[str, List[str]] = {
     "equity": [
         "ifrs-full:Equity",
         "ifrs-full:EquityAttributableToOwnersOfParent",
+    ],
+    "net_profit_owners": [
+        "ifrs-full:ProfitLossAttributableToOwnersOfParent",
+    ],
+    "noncontrolling_profit": [
+        "ifrs-full:ProfitLossAttributableToNoncontrollingInterests",
+    ],
+    "equity_owners": [
+        "ifrs-full:EquityAttributableToOwnersOfParent",
+    ],
+    "noncontrolling_equity": [
+        "ifrs-full:NoncontrollingInterests",
     ],
     "total_liabilities": [
         "ifrs-full:Liabilities",
