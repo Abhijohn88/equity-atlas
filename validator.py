@@ -41,6 +41,7 @@ def evaluate_history_completeness(
     target_end_year: int = 2025,
     window_years: int = 10,
     launch_min_start_year: int = 2020,
+    fye_month: int = 12,
 ) -> HistoryCompletenessResult:
     """Phase 0 Gate: Distinguish full 10Y history, young issuers, verified 2020+ launch-ready history, and gaps."""
     unique_years = sorted(set(y for y in collected_fiscal_years if y <= target_end_year))
@@ -87,9 +88,10 @@ def evaluate_history_completeness(
 
     # Launch-ready tier: continuous verified history from 2020 onwards (or IPO year if later)
     # while pre-2020 PDF/OCR backfill continues in parallel.
-    collected_2020_plus = [y for y in collected_in_window if y >= max(ipo_year, launch_min_start_year)]
+    effective_min_start = max(ipo_year, 2021 if fye_month == 6 else launch_min_start_year)
+    collected_2020_plus = [y for y in collected_in_window if y >= effective_min_start]
     if collected_2020_plus and len(missing) > 0:
-        has_only_pre_2020_missing = all(y < launch_min_start_year for y in missing)
+        has_only_pre_2020_missing = all(y < effective_min_start for y in missing)
         if has_only_pre_2020_missing:
             return HistoryCompletenessResult(
                 status="VERIFIED_AVAILABLE_2020_PLUS",
