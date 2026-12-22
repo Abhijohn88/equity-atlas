@@ -27,7 +27,7 @@
         {"ticker": "ALSMB", "name": "Samba Digital SGPS", "ipo_year": 2023, "lei": "254900XUWU1T78WEG672", "yahoo_symbol": "ALSMB.LS"},
         {"ticker": "CDU", "name": "Conduril - Engenharia", "ipo_year": 1995, "lei": "549300JR0EJRV7C80O71", "yahoo_symbol": "CDU.LS"},
         {"ticker": "ESON", "name": "Estoril Sol SGPS", "ipo_year": 1988, "lei": "529900CYU630FHT7UL18", "yahoo_symbol": "ESON.LS"},
-        {"ticker": "FCP", "name": "FC Porto - Futebol SAD", "ipo_year": 1998, "lei": "549300H3W4IIDNIV6I38", "yahoo_symbol": "FCP.LS"},
+        {"ticker": "FCP", "name": "FC Porto - Futebol SAD", "ipo_year": 1998, "lei": "549300H3W4IIDNIV6I38", "yahoo_symbol": "FCP.LS", "fye_month": 6},
         {"ticker": "FLEXD", "name": "Flexdeal SIMFE", "ipo_year": 2022, "lei": "529900WSOSCVTSE4F530", "yahoo_symbol": "FLEXD.LS"},
         {"ticker": "GLINT", "name": "Glintt Global", "ipo_year": 1999, "lei": "635400V3ZCXLLILNUU25", "yahoo_symbol": "GLINT.LS"},
         {"ticker": "IPR", "name": "Impresa SGPS", "ipo_year": 2000, "lei": "2138004YHORSLQZKAL65", "yahoo_symbol": "IPR.LS"},
@@ -37,9 +37,9 @@
         {"ticker": "NBA", "name": "Novabase SGPS", "ipo_year": 2000, "lei": "549300J0TPYCTYE0CL94", "yahoo_symbol": "NBA.LS"},
         {"ticker": "PHR", "name": "Pharol", "ipo_year": 1995, "lei": "549300JNP3LA8FWLU630", "yahoo_symbol": "PHR.LS"},
         {"ticker": "RAM", "name": "Ramada Investimentos e Industria", "ipo_year": 2008, "lei": "213800CQ272Y7QY2HL36", "yahoo_symbol": "RAM.LS"},
-        {"ticker": "SCP", "name": "Sporting CP - Futebol SAD", "ipo_year": 1998, "lei": "529900VEXUYO06HWF729", "yahoo_symbol": "SCP.LS"},
+        {"ticker": "SCP", "name": "Sporting CP - Futebol SAD", "ipo_year": 1998, "lei": "529900VEXUYO06HWF729", "yahoo_symbol": "SCP.LS", "fye_month": 6},
         {"ticker": "SCT", "name": "Toyota Caetano Portugal", "ipo_year": 1987, "lei": "213800NI6JNPX5F44U15", "yahoo_symbol": "SCT.LS"},
-        {"ticker": "SLBEN", "name": "SL Benfica - Futebol SAD", "ipo_year": 2007, "lei": "213800EDIKU4Z4I1R529", "yahoo_symbol": "SLBEN.LS"},
+        {"ticker": "SLBEN", "name": "SL Benfica - Futebol SAD", "ipo_year": 2007, "lei": "213800EDIKU4Z4I1R529", "yahoo_symbol": "SLBEN.LS", "fye_month": 6},
         {"ticker": "SNC", "name": "Sonaecom SGPS", "ipo_year": 2000, "lei": "549300WZEEMSSMZ1MP04", "yahoo_symbol": "SNC.LS"},
         {"ticker": "SNG", "name": "Sonagi SGPS", "ipo_year": 1998, "lei": "549300JG10L8WLU8PJ11", "yahoo_symbol": "SNG.LS"}
       ]
