@@ -308,7 +308,7 @@ def sync_screener_ratios(countries: List[str], max_workers: int = 8, export_dir:
         }
 
         years_found = [int(str(r["end_date"])[:4]) for r in fin_rows if r.get("end_date")]
-        comp_res = evaluate_history_completeness(ipo_year=item.get("ipo_year"), collected_fiscal_years=years_found)
+        comp_res = evaluate_history_completeness(ipo_year=item.get("ipo_year"), collected_fiscal_years=years_found, fye_month=int(item.get("fye_month") or 12))
         pub_ready = evaluate_publish_readiness(
             str(comp_row.get("entity_status") or "UNKNOWN"),
             comp_res.status,
