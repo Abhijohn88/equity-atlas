@@ -1,0 +1,67 @@
+name: Layer 3 — Publish Validated Site (Cloudflare Pages)
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Cloudflare Pages project name"
+        required: false
+        default: "equity-atlas"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Cloudflare secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secret."
+            exit 1
+          fi
+
+      - name: Download latest green screener_sync artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_ID=$(gh run list --repo "${{ github.repository }}" --workflow screener_sync.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::No successful screener_sync run found."
+            exit 1
+          fi
+          echo "Using screener_sync run: $RUN_ID"
+          mkdir -p artifacts/data artifacts/site
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" -n website-ready-data -D artifacts/data
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" -n equity-atlas-static-site -D artifacts/site
+
+      - name: Verify Layer 2 validation gate before deploy
+        run: |
+          python3 - << 'EOF'
+          import json, pathlib, sys
+          report_path = next(pathlib.Path("artifacts/data").rglob("validation_report.json"), None)
+          if not report_path:
+              sys.exit("Missing validation_report.json in website-ready-data artifact")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          assert report.get("passed") is True, f"Validation failed: {report}"
+          assert not report.get("errors"), f"Validation errors present: {report.get('errors')}"
+          index_path = next(pathlib.Path("artifacts/data").rglob("screener_index.json"), None)
+          if not index_path:
+              sys.exit("Missing screener_index.json in website-ready-data artifact")
+          idx = json.loads(index_path.read_text(encoding="utf-8"))
+          rows = idx.get("companies", idx) if isinstance(idx, dict) else idx
+          markets = sorted({str(r.get("country") or r.get("country_code") or "").upper() for r in rows})
+          print(f"Gate passed: {len(rows)} companies, markets={markets}")
+          EOF
+
+      - name: Deploy static site to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy artifacts/site --project-name=${{ inputs.project_name || 'equity-atlas' }}
