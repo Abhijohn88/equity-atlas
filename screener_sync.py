@@ -202,11 +202,18 @@ def export_website_bundle(
         old.unlink()
     published_index: List[Dict[str, Any]] = []
     sitemap_urls: List[str] = [f"{base_url}/"]
+    allowed_markets = {
+        m.strip().upper()
+        for m in os.environ.get("PUBLISH_MARKETS", "PT").split(",")
+        if m.strip()
+    }
 
     for payload in sorted(company_payloads, key=lambda p: (p["company"]["country_code"], p["company"]["ticker"])):
         comp = payload["company"]
         ratios = payload["ratios"]
         cc = comp["country_code"]
+        if allowed_markets and str(cc or "").upper() not in allowed_markets:
+            continue
         tkr = comp["ticker"]
 
         if comp.get("publish_ready") is not True:
