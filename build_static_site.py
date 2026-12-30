@@ -89,10 +89,6 @@ def render_company_html(payload: Dict[str, Any]) -> str:
     badge = _history_badge(comp.get("history_status", ""))
 
     kpis = [
-        ("Market Cap", _fmt_num(ratios.get("mcap"), 1, f"M {currency}")),
-        ("Price", _fmt_num(ratios.get("price"), 2, f" {currency}")),
-        ("P/E", _fmt_num(ratios.get("pe"), 1)),
-        ("P/B", _fmt_num(ratios.get("pb"), 2)),
         ("ROE", _fmt_num(ratios.get("roe"), 1, "%")),
         ("ROCE", _fmt_num(ratios.get("roce"), 1, "%")),
         ("Debt / Equity", _fmt_num(ratios.get("de"), 2)),
@@ -162,7 +158,7 @@ def render_company_html(payload: Dict[str, Any]) -> str:
     <div class="card"><h2>Balance Sheet</h2>{bs_html}</div>
     <div class="card"><h2>Cash Flow Statement</h2>{cf_html}</div>
     <footer>
-      <p>Fundamentals sourced directly from verified EU regulatory ESEF/OAM filings. Market prices are decoupled and informational only. Generated {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}.</p>
+      <p>Fundamentals sourced directly from verified EU regulatory ESEF/OAM filings. Market prices and price-based ratios are not provided. For information only; not investment advice. Verify figures against original issuer filings. Generated {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}.</p>
     </footer>
   </div>
 </body>
@@ -180,9 +176,6 @@ def render_index_html(index_doc: Dict[str, Any]) -> str:
             f"<tr>"
             f'<td><a class="ticker-link" href="{cc}/{tkr}/index.html">{_esc(c.get("name"))} ({_esc(c.get("ticker"))})</a></td>'
             f"<td>{_esc(c.get('country_code'))}</td>"
-            f"<td class=\"num\">{_fmt_num(c.get('mcap'), 1)}</td>"
-            f"<td class=\"num\">{_fmt_num(c.get('pe'), 1)}</td>"
-            f"<td class=\"num\">{_fmt_num(c.get('pb'), 2)}</td>"
             f"<td class=\"num\">{_fmt_num(c.get('roe'), 1, '%')}</td>"
             f"<td class=\"num\">{_fmt_num(c.get('roce'), 1, '%')}</td>"
             f"<td class=\"num\">{_fmt_num(c.get('de'), 2)}</td>"
@@ -190,31 +183,30 @@ def render_index_html(index_doc: Dict[str, Any]) -> str:
             f"<td>{_history_badge(c.get('history_status', ''))}</td>"
             f"</tr>"
         )
-    table_body = "".join(rows) if rows else '<tr><td colspan="10" class="muted">No published companies yet.</td></tr>'
+    table_body = "".join(rows) if rows else '<tr><td colspan="7" class="muted">No published companies yet.</td></tr>'
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Equity Atlas — European Stock Screener &amp; Statutory Fundamentals</title>
-  <meta name="description" content="Free European fundamental stock screener built on verified ESEF/OAM filings across Portugal, Belgium, Croatia, and Romania." />
+  <title>Equity Atlas — Portugal Stock Fundamentals</title>
+  <meta name="description" content="Financial fundamentals for listed Portuguese companies based on statutory ESEF/OAM filings." />
   <style>{_base_css()}</style>
 </head>
 <body>
   <div class="container">
     <header>
       <a href="index.html">Equity Atlas</a>
-      <span class="muted">{len(companies)} Published Companies &middot; PT, BE, HR, RO</span>
+      <span class="muted">{len(companies)} Published Companies &middot; Portugal</span>
     </header>
     <div class="card">
-      <h1>European Fundamental Screener</h1>
-      <p class="muted">Pre-rendered static pages with verified financial tables sourced from statutory EU ESEF/OAM filings.</p>
+      <h1>Portugal Fundamental Screener</h1>
+      <p class="muted">Financial statements and ratios sourced from statutory ESEF/OAM filings. No market prices or price-based ratios.</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Company</th><th>Mkt</th><th class="num">MCap (M)</th><th class="num">P/E</th>
-              <th class="num">P/B</th><th class="num">ROE</th><th class="num">ROCE</th>
+              <th>Company</th><th>Mkt</th><th class="num">ROE</th><th class="num">ROCE</th>
               <th class="num">D/E</th><th class="num">Sales 3Y</th><th>History Status</th>
             </tr>
           </thead>
@@ -223,7 +215,7 @@ def render_index_html(index_doc: Dict[str, Any]) -> str:
       </div>
     </div>
     <footer>
-      <p>Equity Atlas &middot; Static SEO build generated {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}.</p>
+      <p>Equity Atlas &middot; Information only; not investment advice. Verify figures against original issuer filings. &middot; Generated {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}.</p>
     </footer>
   </div>
 </body>
