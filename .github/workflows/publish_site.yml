@@ -109,7 +109,34 @@ jobs:
               if exc.code != 404:
                   raise
               project = request(url, json.dumps({"name": name, "production_branch": "main"}).encode())
-          print("Pages project:", project["name"], "domain:", project.get("subdomain"))
+          domain = project.get("subdomain")
+          if not domain:
+              raise RuntimeError("Pages project missing its public subdomain")
+          print("Pages project:", project["name"], "domain:", domain)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write("PAGES_DOMAIN=" + domain + "\\n")
+          EOF
+
+      - name: Verify rebuilt release and finalize sitemap
+        run: |
+          python3 - << 'EOF'
+          import json, os, pathlib, xml.etree.ElementTree as ET
+          data = pathlib.Path("artifacts/data")
+          rows = json.loads((data / "screener_index.json").read_text())["companies"]
+          site = pathlib.Path("release_site")
+          expected = {"index.html"} | {f"pt/{r['ticker'].lower()}/index.html" for r in rows}
+          actual = {p.relative_to(site).as_posix() for p in site.rglob("*.html")}
+          if actual != expected:
+              raise SystemExit("Rebuilt pages do not match the validated index")
+          sitemap = site / "sitemap.xml"
+          tree = ET.parse(sitemap)
+          for loc in tree.getroot().iter():
+              if loc.tag.endswith("loc") and loc.text:
+                  if not loc.text.startswith("/"):
+                      raise SystemExit("Unexpected non-relative sitemap URL")
+                  loc.text = "https://" + os.environ["PAGES_DOMAIN"] + loc.text
+          tree.write(sitemap, encoding="utf-8", xml_declaration=True)
+          print(f"Final release verified: {len(rows)} Portugal companies")
           EOF
 
       - name: Deploy static site to Cloudflare Pages
