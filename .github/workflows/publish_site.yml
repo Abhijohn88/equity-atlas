@@ -114,7 +114,7 @@ jobs:
               raise RuntimeError("Pages project missing its public subdomain")
           print("Pages project:", project["name"], "domain:", domain)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-              f.write("PAGES_DOMAIN=" + domain + "\\n")
+              f.write("PAGES_DOMAIN=" + domain + "\n")
           EOF
 
       - name: Verify rebuilt release and finalize sitemap
