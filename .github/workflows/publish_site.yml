@@ -56,7 +56,21 @@ jobs:
           idx = json.loads(index_path.read_text(encoding="utf-8"))
           rows = idx.get("companies", idx) if isinstance(idx, dict) else idx
           markets = sorted({str(r.get("country") or r.get("country_code") or "").upper() for r in rows})
-          print(f"Gate passed: {len(rows)} companies, markets={markets}")
+          if not isinstance(rows, list) or not rows:
+              sys.exit("Empty or invalid screener index")
+          if markets != ["PT"]:
+              sys.exit(f"Portugal-only release blocked: markets={markets}")
+          tickers = [str(r.get("ticker") or "").upper() for r in rows]
+          if any(not t or t == "NOVABASE" for t in tickers) or len(set(tickers)) != len(tickers):
+              sys.exit("Missing, duplicate, or excluded ticker in index")
+          if report.get("published_count") != len(rows):
+              sys.exit("Validation report count differs from index")
+          site = pathlib.Path("artifacts/site")
+          expected = {"index.html"} | {f"pt/{t.lower()}/index.html" for t in tickers}
+          actual = {p.relative_to(site).as_posix() for p in site.rglob("*.html")}
+          if actual != expected:
+              sys.exit(f"Static page set mismatch: missing={expected-actual}, extra={actual-expected}")
+          print(f"Gate passed: {len(rows)} companies, markets={markets}, all static pages matched")
           EOF
 
       - name: Deploy static site to Cloudflare Pages
